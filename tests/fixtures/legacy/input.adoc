@@ -1,0 +1,30 @@
+= Test document
+
+ifdef::azure[]
+This is an Azure-specific paragraph.
+endif::[]
+
+This paragraph has
+ifdef::aws[]
+AWS-specific content
+endif::[]
+in the middle.
+
+ifndef::azure[]
+This is not Azure-specific.
+endif::[]
+
+ifdef::onprem[]
+* On-premises installation step
+endif::[]
+
+ifdef::azure[]
+* Azure step
+endif::[]
+ifdef::aws[]
+* AWS step
+endif::[]
++
+Common continuation for both
+
+Unconditional closing paragraph.

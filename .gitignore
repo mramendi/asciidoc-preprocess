@@ -4,3 +4,4 @@ __pycache__/
 rx.rb
 *.adoc
 *.pretty
+!tests/fixtures/legacy/*.adoc
