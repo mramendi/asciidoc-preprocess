@@ -9,22 +9,23 @@ import argparse
 from lineparser import Parsed
 from line_types import Line, State, StateType, StateSubtype, StateStack
 from condmap import ConditionalsMap, ConditionalType
-from typing import Set, List, Dict
+from typing import List, Dict, Optional
 from condlogger import CondLogger
+from condconfig import ConfigError, load_from_args, RolePair, ConditionalsConfig
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_ATTRIBUTE = "otherprops"
 
-def dotroles(values: Set[str], attribute: str) -> str:
-    return ' '.join(["."+attribute+":"+x for x in values])
+def dotroles(pairs: List[RolePair]) -> str:
+    return ' '.join(["."+prop+":"+value for prop, value in pairs])
 
-def attroles(values: Set[str], attribute: str) -> str:
-    return 'role="'+' '.join([attribute+":"+x for x in values])+'"'
+def attroles(pairs: List[RolePair]) -> str:
+    return 'role="'+' '.join([prop+":"+value for prop, value in pairs])+'"'
 
 
 
-def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: str = DEFAULT_ATTRIBUTE):
+def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
 
     def is_in_list(state_stack: StateStack, list_start_line: int, except_first_line: bool = False):
         """Determine if a state stack includes the list with the given start line ID at any level.
@@ -45,28 +46,40 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
     idx = 0
     while idx < len(cond_map.conditionals):
         cond = cond_map.conditionals[idx]
-        logger.debug(f"Processing conditional {idx}: {cond.type.name}, lines {cond.start_id}-{cond.end_id}, values: {', '.join(sorted(cond.values))}")
+        logger.debug(f"Processing conditional {idx}: {cond.type.name}, lines {cond.start_id}-{cond.end_id}, values: {', '.join(prop+':'+value for prop, value in cond.values)}")
 
-        # single line conditional is its own thing - subsequent logic does not apply to it so process it first
+        # single-line conditional is its own thing - the line IS the conditional,
+        # so it is rewritten in place and the subsequent logic does not apply
         if cond.type == ConditionalType.SINGLE_LINE:
             if cond.start_id != cond.end_id:
                 raise RuntimeError(f"SINGLE_LINE conditional but start/end not equal, line {cond.start_id}")
             cond_line = parsed.line_by_id(cond.start_id)
             conditioned_content = cond_line.state_stack.top().get("content")
-
             if not conditioned_content:
                 raise RuntimeError(f"SINGLE_LINE conditional but no parsed content, line {cond.start_id}")
-            cond_line.content = "["+dotroles(cond.values, attribute)+"]#"+conditioned_content+"#"
+            if cond.values:
+                cond_line.content = "["+dotroles(cond.values)+"]#"+conditioned_content+"#"
+            else:
+                # empty role set (ifndef on a single-value property):
+                # directive removed, content left unconditioned
+                logger.info(f"Single-line conditional at line {cond.start_id} resolved to an empty role set - directive removed, content left unconditioned")
+                cond_line.content = conditioned_content
             idx += 1
             continue
-            
+
+        if not cond.values:
+            # empty role set (ifndef on a single-value property):
+            # no roles, but the markers are still removed by remove_conditionals
+            logger.info(f"Conditional at lines {cond.start_id}-{cond.end_id} resolved to an empty role set - markers removed, content left unconditioned")
+            idx += 1
+            continue
 
         first_line = parsed.next_line(parsed.line_by_id(cond.start_id))
         last_line = parsed.previous_line(parsed.line_by_id(cond.end_id))
 
         if cond.type == ConditionalType.PARTIAL:
             logger.debug(f"  Branch: PARTIAL - adding inline roles")
-            first_line.prepend("["+dotroles(cond.values, attribute)+"]#")
+            first_line.prepend("["+dotroles(cond.values)+"]#")
             last_line.append("#")
         elif cond.type == ConditionalType.TABLE_ROWS:
             logger.debug(f"  Branch: TABLE_ROWS - adding stubs to each row start")
@@ -90,7 +103,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
                     logger.debug(f"      Found ROW_BOUNDARY at line {current_line.id}, separator pos: {pos_separator}")
                     content_upto_separator = current_line.content[:pos_separator+1]
                     content_after_separator = current_line.content[pos_separator+1:]
-                    current_line.content = content_upto_separator+"["+dotroles(cond.values, attribute)+"]#{empty}# "+content_after_separator
+                    current_line.content = content_upto_separator+"["+dotroles(cond.values)+"]#{empty}# "+content_after_separator
                     logger.debug(f"      Modified to: {current_line.content}")
                 current_line=parsed.next_line(current_line)
 
@@ -100,7 +113,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
             if not marker:
                 raise RuntimeError(f"Classified as PART_START_LIST_ITEM but no marker found in state, line {first_line.id}")
             content_after_marker = first_line.content[len(marker)+1:] # remove marker and space after it
-            first_line.content = marker+" ["+dotroles(cond.values, attribute)+"]#"+content_after_marker
+            first_line.content = marker+" ["+dotroles(cond.values)+"]#"+content_after_marker
             last_line.append("#")
         elif cond.type == ConditionalType.GROUP_START_LIST_ITEM:
             logger.debug(f"  Branch: GROUP_START_LIST_ITEM - processing joint list item group")
@@ -110,7 +123,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
                     raise RuntimeError(f"Classified as GROUP_START_LIST_ITEM but no marker found in state, line {first_line.id}")
                 # this is the first one in the group so it does get the marker
                 content_after_marker = first_line.content[len(marker)+1:] # remove marker and space after it
-                first_line.content = marker+" ["+dotroles(cond.values, attribute)+"]#"+content_after_marker
+                first_line.content = marker+" ["+dotroles(cond.values)+"]#"+content_after_marker
                 last_line.append("#")
 
                 # find the next id after the end line
@@ -133,7 +146,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
 
                     # this is a subsequent group member so it gets its marker removed
                     content_after_marker = first_line.content[len(marker)+1:] # remove marker and space after it
-                    first_line.content = "["+dotroles(cond.values, attribute)+"]#"+content_after_marker
+                    first_line.content = "["+dotroles(cond.values)+"]#"+content_after_marker
                     last_line.append("#")
 
                     # Update next_line_id for next iteration
@@ -163,7 +176,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
                     clean_text = current_line.content.rstrip()
                     if not clean_text.endswith("]"):
                         raise RuntimeError(f"Line marked BLOCK_ATTRIBUTES but not ending with ], line {current_line.id}")
-                    current_line.content = clean_text[:-1]+","+attroles(cond.values, attribute)+"]" 
+                    current_line.content = clean_text[:-1]+","+attroles(cond.values)+"]" 
                     block_attributes_set = True
                 elif ((current_line_top_state.type, current_line_top_state.subtype) ==
                     (StateType.BLOCK_PREFIX, StateSubtype.BLOCK_TITLE)):
@@ -171,14 +184,14 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
                     # for a block title: set block attributes if not present,
                     # also assume attributes carry over to block below
                     if not block_attributes_set:
-                        parsed.create_line_before(current_line, "["+attroles(cond.values, attribute)+"]")
+                        parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
                     block_attributes_set = True
                 elif ((current_line_top_state.type, current_line_top_state.subtype) ==
                     (StateType.PARAGRAPH, StateSubtype.FIRST_LINE)):
                     logger.debug(f"    Line {current_line.id}: PARAGRAPH start - creating attributes if needed")
                     # start of paragraph - set block attributes if not present, consume block attributes
                     if not block_attributes_set:
-                        parsed.create_line_before(current_line, "["+attroles(cond.values, attribute)+"]")
+                        parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
                     block_attributes_set = False
                 elif ((current_line_top_state.type, current_line_top_state.subtype) ==
                     (StateType.DELIMITED_BLOCK, StateSubtype.START)):
@@ -188,7 +201,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
                     # then (in all cases) jump after the end of the block
                     if current_line_top_state.get("delimiter")[0] != "/":
                         if not block_attributes_set:
-                            parsed.create_line_before(current_line, "["+attroles(cond.values, attribute)+"]")
+                            parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
                         block_attributes_set = False
                     block_end_line_id = current_line_top_state.get("block_end_line")
                     if not block_end_line_id:
@@ -276,7 +289,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
                             logger.debug(f"      Entire list is conditioned - creating block attributes and jumping over list")
                             # set block attributes if not present, consume block attributes
                             if not block_attributes_set:
-                                parsed.create_line_before(current_line, "["+attroles(cond.values, attribute)+"]")
+                                parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
                             block_attributes_set = False
                             current_line = line_after_list
                             continue
@@ -289,7 +302,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
                     if not marker:
                         raise RuntimeError(f"Line classified as LIST_ITEM but no marker found in state, line {current_line.id}")
                     content_after_marker = current_line.content[len(marker)+1:] # remove marker and space after it
-                    current_line.content = marker+" ["+dotroles(cond.values, attribute)+"]#{empty}# "+content_after_marker
+                    current_line.content = marker+" ["+dotroles(cond.values)+"]#{empty}# "+content_after_marker
                     logger.debug(f"      Walking the contents of the list item")
                     list_start_line = current_line.state_stack.top().get("list_start_line")
                     line_after_list_item = parsed.next_line(current_line)
@@ -310,7 +323,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
 
                 elif current_line_top_state.type == StateType.SECTION_HEADER:
                     logger.debug(f"    Line {current_line.id}: SECTION_HEADER - creating block attributes, skipping section")
-                    parsed.create_line_before(current_line, "["+attroles(cond.values, attribute)+"]")
+                    parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
                     section_end_line_id = current_line_top_state.get("end_line")
                     if not section_end_line_id:
                         logger.warning(f"Section end not found from line {current_line.id}, results can be unpredictable")
@@ -337,15 +350,20 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap, attribute: s
 
 def remove_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
     for cond in cond_map.conditionals:
-        if cond.type != ConditionalType.SINGLE_LINE: # single line conditionals don't have separate conditional statement lines
-            for id in [cond.start_id, cond.end_id]:
-                parsed.remove_by_id(id)
+        if cond.type == ConditionalType.SINGLE_LINE:
+            # the line was rewritten in place, not left as a marker - keep it
+            continue
+        for id in [cond.start_id, cond.end_id]:
+            parsed.remove_by_id(id)
 
 
-def lint_file(input_file: str) -> List[Dict]:
+def lint_file(input_file: str, config: Optional[ConditionalsConfig] = None) -> List[Dict]:
     """
-    Lint a file and return the messages as a list of dicts
-    """    
+    Lint a file and return the messages as a list of dicts.
+    The configuration is optional: with it, values are resolved (unknown
+    values and mixed properties get entries); without it, linting is
+    structural only.
+    """
     cond_logger = CondLogger(input_file, False)
 
     # Read input file - no exception handling - a not found exception gets propagated to caller
@@ -356,10 +374,9 @@ def lint_file(input_file: str) -> List[Dict]:
     parsed = Parsed(lines,cond_logger)
 
     # Create conditionals map
-    cond_map = ConditionalsMap(parsed, None, cond_logger)
+    cond_map = ConditionalsMap(parsed, config, cond_logger, lint=True)
 
     return cond_logger.entries
-
 
 
 def main():
@@ -370,8 +387,13 @@ def main():
                        nargs='?',
                        help="Output file (defaults to stdout; not used in lint mode)")
     parser.add_argument("--list",
-                       default="conditionals.lst",
-                       help="List file containing conditional values (default: conditionals.lst)")
+                       default=None,
+                       help="Legacy list file with conditional values, one per line "
+                            "(cannot be combined with --config)")
+    parser.add_argument("--config",
+                       default=None,
+                       help="JSON configuration file with properties and value "
+                            "translations (cannot be combined with --list)")
     parser.add_argument('-i', '--in-place',
                        default=False,
                        action='store_true',
@@ -383,8 +405,10 @@ def main():
                        default='INFO',
                        help="Set the logging level (default: INFO)")
     parser.add_argument("--attribute",
-                       default=DEFAULT_ATTRIBUTE,
-                       help=f"Attribute name to use for generated roles (default: {DEFAULT_ATTRIBUTE})")
+                       default=None,
+                       help=f"DITA property name for the legacy list format only "
+                            f"(default: {DEFAULT_ATTRIBUTE}); an error with a JSON "
+                            f"configuration")
     parser.add_argument("-l", "--lint",
                        action="store_true",
                        help="Lint mode: check conditionals without processing (no output file needed)")
@@ -408,20 +432,18 @@ def main():
     # in processing mode stdout can carry the processed document
     cond_logger = CondLogger(input_file, args.lint)
 
-    # Read list file and create values set (skip in lint mode)
-    if args.lint:
-        values = None
-    else:
-        list_file = args.list
-        try:
-            with open(list_file, 'r', encoding='utf-8') as f:
-                values = set(line.strip() for line in f if line.strip())
-        except FileNotFoundError:
-            print(f"Error: List file '{list_file}' not found", file=sys.stderr)
-            sys.exit(1)
-        except IOError as e:
-            print(f"Error reading list file: {e}", file=sys.stderr)
-            sys.exit(1)
+    # Load the configuration (legacy list or JSON, explicit or by default filename)
+    try:
+        if args.lint:
+            # in lint mode the configuration is optional: use it when given
+            # or found by the default filename search (to lint smarter),
+            # but lint without one rather than failing
+            config = load_from_args(args.list, args.config, args.attribute, allow_missing=True)
+        else:
+            config = load_from_args(args.list, args.config, args.attribute)
+    except ConfigError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     if args.lint:
         print(f"Lint mode: processing {input_file}")
@@ -444,7 +466,11 @@ def main():
     parsed = Parsed(lines,cond_logger)
 
     # Create conditionals map
-    cond_map = ConditionalsMap(parsed, values, cond_logger)
+    try:
+        cond_map = ConditionalsMap(parsed, config, cond_logger, lint=args.lint)
+    except ConfigError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # Write debug output if requested
     if args.debug_output:
@@ -463,7 +489,7 @@ def main():
         return
 
     # Process conditionals
-    process_conditionals(parsed, cond_map, args.attribute)
+    process_conditionals(parsed, cond_map)
 
     # Remove the conditional lines themselves
     remove_conditionals(parsed, cond_map)

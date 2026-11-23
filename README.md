@@ -6,7 +6,7 @@ An additional script to find files with conditionals in a tree is provided.
 
 ## Overview
 
-This preprocessor enables you to maintain a single AsciiDoc source file that contains platform-specific or product-specific content, and transform the conditional blocks into role attributes that can be filtered in DITA processing. Instead of generating multiple output files, you get one document where variant-specific content is marked with `.otherprops:value` role markers.
+This preprocessor enables you to maintain a single AsciiDoc source file that contains platform-specific or product-specific content, and transform the conditional blocks into role attributes that can be filtered in DITA processing. Instead of generating multiple output files, you get one document where variant-specific content is marked with role markers such as `.otherprops:value` or `.product:value`.
 
 The `--lint` option lets you check which conditionals in the source are unsupported or discouraged.
 
@@ -64,20 +64,27 @@ The `ifndef` conditional directives are removed and the content is tagged with r
 
 
 
-**Important:** This version works with a "single switch knob" set of conditions, where it is presumed that there is a fixed list of conditions and exactly one is enabled for any one build. The conditional attributes (converted to `otherprops` values) are configured in the list file (default: `conditionals.lst`). If you use the `--lint` option, the conditional list is not read and conditionalising values are not checked - but the script checks what text you can and cannot condition.
+**Important:** This version works with a "single switch knob" set of conditions **per DITA property**, where it is presumed that there is a fixed list of conditions and exactly one is enabled for any one build within each property. Two configuration formats are supported:
+
+- a **legacy list file** (default: `conditionals.lst`) — one value per line, all mapped to a single DITA property (`otherprops` by default, or whichever is passed via `--attribute`), with the value identical to the `ifdef` attribute name;
+- a **JSON configuration** (default: `conditionals.json`) — several DITA properties (`otherprops`, `product`, `audience`, `platform`, ...) with an optional per-attribute value translation. See [JSON configuration format](#json-configuration-format) below.
+
+The full semantics of both formats are specified in `conditionals-config.md`. With the `--lint` option, the configuration is optional: it is used when available (so unknown values and mixed-property expressions are reported), but linting also works without one, checking what text you can and cannot condition.
 
 
 ## Features
 
 - **Block Mode**: Automatically adds `[role="otherprops:value"]` before paragraphs, entire lists, sections, and delimited blocks
-- **Inline Mode**: Wraps text spans with `[.otherprops:value]#text#` for partial paragraphs and list items (conditionals must still be on separate lines)
+- **Inline Mode**: Wraps inline text spans with `[.otherprops:value]#text#` for partial-paragraph conditionals (the `ifdef`/`endif` directives must be on their own lines, between the lines of the paragraph)
 - **List Items**: Individual list items get inline markers like `* [.otherprops:value]#{empty}# Item text`
 - **Joint List Item Groups**: Handles the pattern where multiple conditional list items share a common continuation marker (`+`)
 - **Tables**: Allows conditionalizing entire rows in PSV tables
 - **Sections**: Supports conditionalizing complete sections (but not module title or partial sections)
 - **Single-Line Conditionals**: Supports single-line `ifdef::attr[content]` syntax where the whole line is the conditional (warns as discouraged)
 - **Smart Detection**: Automatically determines whether to use block or inline mode based on parsing context
-- **Configurable Values**: Reads the list of attribute values to process from a list file (default: `conditionals.lst`)
+- **Single-Line Conditionals**: `ifdef::attr[content]` (content inside the brackets, no `endif`) is rewritten to `[.otherprops:value]#content#`
+- **Configurable Values**: Reads the conditional attributes from a legacy list file or a JSON configuration (default filename search: `conditionals.json` first, then `conditionals.lst`)
+- **Multiple DITA Properties**: With a JSON configuration, different attributes can target different properties (`otherprops`, `product`, `audience`, `platform`, ...) with per-attribute value translation
 - **Safety Checks**: Warns about unsupported patterns and leaves them unchanged. Also warns about patterns that are supported but discouraged.
 
 ## Usage
@@ -98,15 +105,17 @@ Arguments:
   output_file             Output file path. Do not supply this option in lint mode.
 
 Options:
-  --list FILE            List file containing conditional values (default: conditionals.lst)
+  --list FILE            Legacy list file with conditional values, one per line
+  --config FILE          JSON configuration file (see below)
   --debug-output FILE    Write debug information to FILE (includes parse tree and conditional map)
   --log-level LEVEL      Set logging level: DEBUG, INFO, WARNING, ERROR, CRITICAL (default: INFO)
-  --attribute ATTRIBUTE  The DITA attribute which is targeted, default is otherprops.
+  --attribute ATTRIBUTE  DITA property for the legacy list format only (default: otherprops)
   --lint, -l             Check for unsupported or discouraged conditionals but do not create an output file
 ```
 
-**IMPORTANT:** The code does **not** check the validity of the attribute name. Make sure you pass a valid DITA attribute name such as
-product or platform if you use `--attribute`.
+If neither `--list` nor `--config` is given, the tool searches for `conditionals.json` first and `conditionals.lst` second, and errors out if neither exists. Specifying both `--list` and `--config` is an error.
+
+**IMPORTANT:** `--attribute` applies to the legacy list format only — using it together with a JSON configuration (whether via `--config` or a found `conditionals.json`) is an error. The code does **not** check the validity of the attribute name. Make sure you pass a valid DITA attribute name such as product or platform if you use `--attribute`.
 
 ### List File Format
 
@@ -119,6 +128,43 @@ onprem
 ```
 
 Only conditionals using these values will be processed. For example, `ifdef::azure[]` will be processed but `ifdef::context[]` will not (unless "context" is in the list).
+
+### JSON Configuration Format
+
+The JSON configuration maps `ifdef`/`ifndef` attributes to DITA properties, with an optional value translation:
+
+```json
+{
+  "properties": {
+    "otherprops": {
+      "rhel": null,
+      "beta-feature": { "value": "beta" }
+    },
+    "product": [
+      "openshift",
+      "kubernetes"
+    ],
+    "audience": {
+      "admin": null,
+      "beginner": { "value": "novice" }
+    }
+  }
+}
+```
+
+- Each key under `properties` is a DITA property name; each inner key is the exact string used in `ifdef::...[]`.
+- `null` (or an object without `"value"`) means identity: the emitted value equals the attribute name.
+- `{ "value": "..." }` translates: `ifdef::k8s[]` emits `product:kubernetes`.
+- An array (`"product": [...]`) is shorthand for all-identity mappings.
+
+Semantics:
+
+- `ifdef::a[]` where `a` belongs to `product` emits `product:<translated-a>` roles.
+- `ifndef::a[]` emits all **other values of the same property** — the complement never crosses properties.
+- An expression mixing attributes from different properties (e.g. `ifdef::a,d[]` with `a` in `otherprops` and `d` in `platform`) is a **fatal error**.
+- Roles in the output follow the configuration file order (deterministic).
+
+Configuration-time diagnostics: an attribute defined under two properties is an error; two attributes aliasing to the same value within a property is a warning; a property with only one value is a warning (its `ifndef` complement is empty — such content is left unconditioned with markers removed).
 
 ### Examples
 
@@ -134,7 +180,7 @@ endif::[]
 This is an Azure-specific paragraph.
 ```
 
-**Partial paragraph (inline mode):**
+**Partial paragraph (inline mode) — the directives must be on their own lines:**
 ```asciidoc
 # Before
 This paragraph starts here
@@ -148,6 +194,22 @@ This paragraph starts here
 [.otherprops:aws]#and has this AWS-specific part#
 and continues after the conditional.
 ```
+
+Placing the directives on the same line as the text (for example
+`This paragraph has ifdef::aws[](AWS-specific content) endif::[] in the middle.`)
+is **not supported**: such directives are not recognized, a warning is issued,
+and the line is left unchanged.
+
+**Single-line conditional (content in brackets, no `endif`):**
+```asciidoc
+# Before
+ifdef::azure[This text is included only on Azure.]
+
+# After
+[.otherprops:azure]#This text is included only on Azure.#
+```
+
+`ifndef::attr[content]` works the same way, with the per-property complement as the role. Note that the directive must be alone on its line — asciidoctor does not recognize it mid-line, and this tool warns about mid-line directives.
 
 **List item:**
 ```asciidoc
@@ -229,7 +291,7 @@ The preprocessor uses a three-phase approach:
 1. **Parsing Phase** (`lineparser.py`): Reads the AsciiDoc file and builds a state stack for each line, tracking context like paragraphs, list items, delimited blocks, etc.
 
 2. **Classification Phase** (`condmap.py`): Analyzes conditionals and classifies them into types:
-   - `SINGLE_LINE`: Single-line conditional like `ifdef::attr[content]`
+   - `SINGLE_LINE`: `ifdef::attr[content]` — content inside the brackets, no `endif`
    - `PARTIAL`: Mid-content conditional (inline mode)
    - `PART_START_LIST_ITEM`: Conditional starting at list item marker (partial item)
    - `SINGLE_LIST_ITEM`: One complete list item
@@ -259,7 +321,9 @@ The following patterns will generate errors and be left unchanged in the output:
 - **Block prefixes before conditionals**: `[attributes]` or `.BlockTitle` immediately before an `ifdef` line
 - **Empty conditionals**: Conditionals with no content between `ifdef` and `endif`
 - **Multiple values with + operator**: Expressions like `ifdef::platform1+platform2[]` are not supported (use comma instead: `ifdef::platform1,platform2[]`)
-- **Undefined values**: Conditional values not listed in the list file (unless using `--lint` mode)
+- **Undefined values**: Conditional attributes not defined in the configuration (unless using `--lint` mode)
+- **Inline (same-line) conditionals**: Directives placed on the same line as text, such as `text ifdef::attr[]more text endif::[]` — these are detected and warned about (`inline conditional directive (not at line start)`), but not processed. Put the directives on their own lines instead. (Asciidoctor does not process these either.)
+- **Complex partial spans**: Conditionals that span multiple paragraphs but start or end in the middle of a paragraph (unlikely to be added due to edge cases)
 - **ifeval**: The `ifeval` directive is not supported
 
 ### Restrictions for Procedure Modules
@@ -293,6 +357,16 @@ These patterns work but generate warnings because they may indicate authoring is
 
 - Python 3.9 or later
 - No external dependencies (uses only the Python standard library)
+
+## Tests
+
+A fixture-based test suite lives in the `tests/` directory (standard library `unittest`):
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+It covers both configuration formats end-to-end, including a golden-output check that the legacy list format produces byte-identical output to the previous release.
 
 ## Conditional search script
 

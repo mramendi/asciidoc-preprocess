@@ -1,0 +1,20 @@
+= Test document
+
+[role="otherprops:azure"]
+This is an Azure-specific paragraph.
+
+This paragraph has
+[.otherprops:aws]#AWS-specific content#
+in the middle.
+
+[role="otherprops:aws otherprops:onprem"]
+This is not Azure-specific.
+
+* [.otherprops:onprem]#{empty}# On-premises installation step
+
+* [.otherprops:azure]#Azure step#
+[.otherprops:aws]#AWS step#
++
+Common continuation for both
+
+Unconditional closing paragraph.

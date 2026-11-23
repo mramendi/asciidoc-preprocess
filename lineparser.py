@@ -202,6 +202,20 @@ class Parsed:
             operator = conditional_match.group(1)  # ifdef, ifndef, endif, ifeval
             expression_before = conditional_match.group(2)  # before []
             expression_inside = conditional_match.group(3)  # inside []
+            trailing = conditional_match.group(4)  # after ]
+
+            # warn about trailing content: asciidoctor does not recognize
+            # a directive unless it is alone on the line, and in our
+            # processing the trailing text is removed together with the
+            # directive line - so the user must know
+            if trailing.strip():
+                self.cond_logger.log(Severity.FORMAT, line.id, None,
+                                      "conditional directive with trailing content - "
+                                      "not recognized by asciidoctor, and the trailing text "
+                                      "is removed together with the directive")
+                logger.warning(f"conditional directive with trailing content on line {line.id} - "
+                               f"not recognized by asciidoctor, and the trailing text is removed "
+                               f"together with the directive")
 
             # Determine subtype and params
             params = {}
@@ -223,7 +237,8 @@ class Parsed:
                     # No matching start found
                     self.cond_logger.log(Severity.FORMAT, line.id, None, "endif without matching ifdef/ifndef/ifeval")
             elif operator in ["ifdef", "ifndef"] and expression_before.strip() and expression_inside.strip():
-                # Single-line conditional: has content both before and inside []
+                # Single-line conditional: content both before and inside []
+                # e.g. ifdef::ABC[This text is included only if ABC is defined]
                 subtype = StateSubtype.SINGLE_LINE
                 params = {
                     "operator": operator,
@@ -278,7 +293,18 @@ class Parsed:
             line.state_stack.copy(starting_state_stack)
             line.state_stack.push(State(StateType.LINE_COMMENT, StateSubtype.NORMAL))
             return starting_state_stack
-        
+
+        # check for inline (mid-line) conditional directives
+        # these do not start the line, so they are NOT processed as
+        # conditionals by this tool - warn so the user knows they are
+        # silently left unchanged (important for lint-style runs)
+        # note: verbatim blocks and line comments return above, so code
+        # examples and comments mentioning directives do not trigger this
+        if regexes.INLINE_CONDITIONAL.search(clean_text):
+            self.cond_logger.log(Severity.UNSUPPORTED, line.id, None,
+                                  "inline conditional directive (not at line start) - left unchanged")
+            logger.warning(f"inline conditional directive (not at line start) on line {line.id} - unsupported, left unchanged")
+
         # process an attribute definition
         if (attribute_match := regexes.ATTRIBUTE_DEFINITION.match(clean_text)):
             # check if this might define the type as procedure

@@ -1,6 +1,8 @@
 from lineparser import Parsed
 from line_types import Line, State, StateType, StateSubtype, StateStack
-from typing import Optional, List, Set
+from condconfig import (ConditionalsConfig, ConfigError, UnknownAttributeError,
+                        MixedPropertiesError, RolePair)
+from typing import List, Optional, Set
 from enum import Enum, auto
 from dataclasses import dataclass
 import logging
@@ -10,30 +12,32 @@ from condlogger import CondLogger, Severity
 logger = logging.getLogger(__name__)
 
 class ConditionalType(Enum):
-    """ types of conditionals 
+    """ types of conditionals
         note absence of INVALID - invalid conditionals are just not processed"""
+    SINGLE_LINE = auto() # ifdef::attr[content] - content inside the brackets, no endif
     PARTIAL = auto() # any part of one paragraph or part of a list item that does NOT start with a first line
     PART_START_LIST_ITEM = auto() # a part of a list item that starts with a first line
     SINGLE_LIST_ITEM = auto() # exactly one list item, nothing joined
     GROUP_START_LIST_ITEM = auto() # one of several list item starts with common continuation
     BLOCKS = auto() # any number ; note whole sections, but not parts of sections, can be included
     TABLE_ROWS = auto() # any number of ENTIRE rows within a PSV table
-    SINGLE_LINE = auto() # single-line conditional
 
 @dataclass
 class Conditional:
     type: ConditionalType
     start_id: int
     end_id: int
-    values: Set[str]
+    values: List[RolePair] # ordered (property, value) pairs; empty = no roles
 
 
 class ConditionalsMap:
     conditionals: List[Conditional] = [] # type hint for IDE
-    def __init__(self, parsed: Parsed, values: Set[str], cond_logger:CondLogger):
+    def __init__(self, parsed: Parsed, config: Optional[ConditionalsConfig],
+                 cond_logger: CondLogger, lint: bool = False):
         self.parsed = parsed
         self.conditionals = []
-        self.values = values # IMPORTANT: if values == None, we are linting
+        self.config = config # IMPORTANT: if config is None, we are linting without a configuration
+        self.lint = lint
         self.cond_logger = cond_logger
         self._make_map()
 
@@ -47,10 +51,65 @@ class ConditionalsMap:
         result.append("CONDITIONALS MAP")
         result.append("=" * 80)
         for cond in self.conditionals:
-            values_str = ", ".join(sorted(cond.values))
+            values_str = ", ".join(f"{prop}:{value}" for prop, value in cond.values)
             result.append(f"{cond.type.name}: lines {cond.start_id}-{cond.end_id}, values: {values_str}")
         result.append("=" * 80)
         return "\n".join(result)
+
+    def _resolve_values(self, operator: Optional[str], expression: Optional[str],
+                        start_line: Line) -> Optional[List[RolePair]]:
+        """Resolve an ifdef/ifndef expression to role pairs, shared by
+           single-line and block conditionals.
+           Returns None if the conditional must be skipped (issues logged).
+           Raises ConfigError on mixed properties (fatal) in processing mode.
+           In lint mode, or when there is no configuration, issues are logged
+           but the conditional is still classified, with display-only values
+           (empty property string)."""
+        if not expression:
+            logger.debug(f"  Skipping (no expression)")
+            logger.warning(f"could not get the expression for ifdef/endif, line {start_line.id}")
+            self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,
+                                 "could not get the expression for ifdef/endif")
+            return None
+        # if a + is used: we don't support this logic currently
+        if "+" in expression:
+            logger.warning(f"ifdef/ifndef expression using + unsupported, line {start_line.id}")
+            self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,
+                                 "ifdef/ifndef expression using +")
+            return None
+        # now the expression should be just one attribute or a few split by ","
+        condition_attributes = [attr.strip() for attr in expression.split(",") if attr.strip()]
+        if self.config is None:
+            # linting without a configuration: no value checks,
+            # raw attributes as display-only values
+            return [("", attr) for attr in condition_attributes]
+        try:
+            # resolves to ordered (property, value) pairs;
+            # ifndef gets the per-property complement;
+            # an empty result (single-value property) means "no roles"
+            return self.config.resolve_expression(operator, condition_attributes)
+        except UnknownAttributeError as e:
+            logger.warning(f"ifdef/ifndef expression {expression} uses undefined value '{e.attribute}' - unsupported, line {start_line.id}")
+            self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,
+                                 f"ifdef/ifndef expression {expression} uses undefined value '{e.attribute}'")
+            if self.lint:
+                # linting with a configuration: report but still classify
+                return [("", attr) for attr in condition_attributes]
+            return None
+        except MixedPropertiesError as e:
+            # mixing properties in one expression has no clean rendering
+            if self.lint:
+                # in lint mode this is reported but not fatal
+                logger.warning(f"ifdef/ifndef expression {expression} at line {start_line.id} "
+                               f"mixes attributes from several properties")
+                self.cond_logger.log(Severity.FATAL, start_line.id, None,
+                                     f"ifdef/ifndef expression {expression} mixes attributes "
+                                     f"from several properties ({', '.join(e.properties)})")
+                return [("", attr) for attr in condition_attributes]
+            raise ConfigError(
+                f"ifdef/ifndef expression {expression} at line {start_line.id} "
+                f"mixes attributes from several properties ({', '.join(e.properties)}) "
+                f"- this cannot be represented as roles")
 
     def _warn_about_nested(self, start_line: Line, end_line: Line) -> Set[int]:
         """go through lines from the start to the end index
@@ -104,6 +163,24 @@ class ConditionalsMap:
                     idx+=1
                     continue
 
+            # a single-line conditional (ifdef::attr[content]) is its own thing:
+            # no endif is involved, so process it before any endif-related logic
+            if top_state.subtype == StateSubtype.SINGLE_LINE:
+                logger.debug(f"  Found single-line conditional at line {start_line.id}")
+                self.cond_logger.log(Severity.DISCOURAGED, start_line.id, None, "Single-line conditional")
+                condition_values = self._resolve_values(top_state.get("operator"),
+                                                        top_state.get("expression"),
+                                                        start_line)
+                if condition_values is None:
+                    idx+=1
+                    continue
+                cond = Conditional(type = ConditionalType.SINGLE_LINE,
+                                   start_id = start_line.id,
+                                   end_id = start_line.id,
+                                   values = condition_values)
+                self.conditionals.append(cond)
+                idx+=1
+                continue
 
             # if it is an end, we somehow did not see the start, output a warning
             # ...except if this is the end of an unsupported conditional, just skip it
@@ -126,45 +203,13 @@ class ConditionalsMap:
                 idx+=1
                 continue
 
-            # parse the expression now
+            # parse the expression and resolve the values now
             expression = top_state.get("expression")
-            if not expression:
-                logger.debug(f"  Skipping (no expression)")
-                self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "could not get the expression for ifdef/endif")
-                end_ids_unsupported.add(end_line_id)
-                idx+=1
-                continue
-
             logger.debug(f"  Processing {operator}::{expression}[], line {start_line.id}")
-            # if a + is used: we don't support this logic currently
-            if "+" in expression:
-                self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "ifdef/ifndef expression using +")
-                end_ids_unsupported.add(end_line_id)
-                idx+=1
-                continue
-
-            # now the expression should be just one attribute or a few split by "," 
-            condition_values=set([attr.strip() for attr in expression.split(",") if attr.strip()])
-            # unless we are linting, check that values are supported
-            if self.values and not condition_values.issubset(self.values):
-                self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, f"ifdef/ifndef expression {expression} uses undefined value")
-                end_ids_unsupported.add(end_line_id)
-                idx+=1
-                continue
-            # revert the values if ifndef (and not linting)
-            if self.values and (operator == "ifndef"):
-                condition_values = self.values - condition_values
-
-            # if it is a single-line - create the single-line conditional with a warning
-            if top_state.subtype == StateSubtype.SINGLE_LINE:
-
-                logger.debug(f"SINGLE_LINE conditional")
-                self.cond_logger.log(Severity.DISCOURAGED, start_line.id, None, "Single-line conditional")
-                cond = Conditional(type = ConditionalType.SINGLE_LINE,
-                    start_id = start_line.id,
-                    end_id = start_line.id,
-                    values = condition_values)
-                self.conditionals.append(cond)
+            condition_values = self._resolve_values(operator, expression, start_line)
+            if condition_values is None:
+                if (end_line_id := top_state.get("end_line")):
+                    end_ids_unsupported.add(end_line_id)
                 idx+=1
                 continue
 

@@ -30,6 +30,11 @@ CONDITIONAL = re.compile(r'''
       $                           # end of line
   ''', re.VERBOSE)
 
+#  Inline (mid-line) conditional directive: a directive that does NOT start
+#  the line. Real AsciiDoc processes these, but this preprocessor only
+#  recognizes directives at line start - so we search for these to warn.
+INLINE_CONDITIONAL = re.compile(r'(?:ifdef|ifndef|endif|ifeval)::')
+
 #  Usage:
 
 #   m = _CONDITIONAL.match(line.content)
