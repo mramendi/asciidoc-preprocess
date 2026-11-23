@@ -59,6 +59,7 @@ The full semantics of both formats are specified in `conditionals-config.md`.
 - **List Items**: Individual list items get inline markers like `* [.otherprops:value]#{empty}# Item text`
 - **Joint List Item Groups**: Handles the pattern where multiple conditional list items share a common continuation marker (`+`)
 - **Smart Detection**: Automatically determines whether to use block or inline mode based on parsing context
+- **Single-Line Conditionals**: `ifdef::attr[content]` (content inside the brackets, no `endif`) is rewritten to `[.otherprops:value]#content#`
 - **Configurable Values**: Reads the conditional attributes from a legacy list file or a JSON configuration (default filename search: `conditionals.json` first, then `conditionals.lst`)
 - **Multiple DITA Properties**: With a JSON configuration, different attributes can target different properties (`otherprops`, `product`, `audience`, `platform`, ...) with per-attribute value translation
 - **Safety Checks**: Warns about unsupported patterns and leaves them unchanged
@@ -175,6 +176,17 @@ Placing the directives on the same line as the text (for example
 is **not supported**: such directives are not recognized, a warning is issued,
 and the line is left unchanged.
 
+**Single-line conditional (content in brackets, no `endif`):**
+```asciidoc
+# Before
+ifdef::azure[This text is included only on Azure.]
+
+# After
+[.otherprops:azure]#This text is included only on Azure.#
+```
+
+`ifndef::attr[content]` works the same way, with the per-property complement as the role. Note that the directive must be alone on its line — asciidoctor does not recognize it mid-line, and this tool warns about mid-line directives.
+
 **List item:**
 ```asciidoc
 # Before
@@ -211,6 +223,7 @@ The preprocessor uses a three-phase approach:
 1. **Parsing Phase** (`parser.py`): Reads the AsciiDoc file and builds a state stack for each line, tracking context like paragraphs, list items, delimited blocks, etc.
 
 2. **Classification Phase** (`condmap.py`): Analyzes conditionals and classifies them into types:
+   - `SINGLE_LINE`: `ifdef::attr[content]` — content inside the brackets, no `endif`
    - `PARTIAL`: Mid-content conditional (inline mode)
    - `PART_START_LIST_ITEM`: Conditional starting at list item marker (partial item)
    - `SINGLE_LIST_ITEM`: One complete list item
@@ -228,8 +241,7 @@ This is a work in progress. Some use cases that could in principle be supported 
 - **Conditionals in tables**: Any conditional within a table structure
 - **Nested conditionals**: Conditionals inside other conditionals
 - **Complex partial spans**: Conditionals that span multiple paragraphs but start or end in the middle of a paragraph (unlikely to be added due to edge cases)
-- **Inline (same-line) conditionals**: Directives placed on the same line as text, such as `text ifdef::attr[]more text endif::[]` — these are detected and warned about (`inline conditional directive (not at line start)`), but not processed. Put the directives on their own lines instead.
-- **Single-line conditionals**
+- **Inline (same-line) conditionals**: Directives placed on the same line as text, such as `text ifdef::attr[]more text endif::[]` — these are detected and warned about (`inline conditional directive (not at line start)`), but not processed. Put the directives on their own lines instead. (Asciidoctor does not process these either.)
 - **ifeval**
 
 **Unsupported conditionals are left unchanged** in the output file, so you can identify and handle them manually or with other tools.

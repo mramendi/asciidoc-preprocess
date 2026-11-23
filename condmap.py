@@ -11,13 +11,14 @@ import regexes
 logger = logging.getLogger(__name__)
 
 class ConditionalType(Enum):
-    """ types of conditionals 
+    """ types of conditionals
         note absence of INVALID - invalid conditionals are just not processed"""
+    SINGLE_LINE = auto() # ifdef::attr[content] - content inside the brackets, no endif
     PARTIAL = auto() # any part of one paragraph or part of a list item that does NOT start with a first line
     PART_START_LIST_ITEM = auto() # a part of a list item that starts with a first line
     SINGLE_LIST_ITEM = auto() # exactly one list item, nothing joined
     GROUP_START_LIST_ITEM = auto() # one of several list item starts with common continuation
-    BLOCKS = auto () # any number 
+    BLOCKS = auto () # any number
 
 @dataclass
 class Conditional:
@@ -49,6 +50,37 @@ class ConditionalsMap:
             result.append(f"{cond.type.name}: lines {cond.start_id}-{cond.end_id}, values: {values_str}")
         result.append("=" * 80)
         return "\n".join(result)
+
+    def _resolve_values(self, operator: Optional[str], expression: Optional[str],
+                        start_line: Line) -> Optional[List[RolePair]]:
+        """Resolve an ifdef/ifndef expression to role pairs, shared by
+           single-line and block conditionals.
+           Returns None if the conditional must be skipped (warning logged).
+           Raises ConfigError on mixed properties (fatal)."""
+        if not expression:
+            logger.debug(f"  Skipping (no expression)")
+            logger.warning(f"could not get the expression for ifdef/endif, line {start_line.id}")
+            return None
+        # if a + is used: we don't support this logic currently
+        if "+" in expression:
+            logger.warning(f"ifdef/ifndef expression using + unsupported, line {start_line.id}")
+            return None
+        # now the expression should be just one attribute or a few split by ","
+        condition_attributes = [attr.strip() for attr in expression.split(",") if attr.strip()]
+        try:
+            # resolves to ordered (property, value) pairs;
+            # ifndef gets the per-property complement;
+            # an empty result (single-value property) means "no roles"
+            return self.config.resolve_expression(operator, condition_attributes)
+        except UnknownAttributeError as e:
+            logger.warning(f"ifdef/ifndef expression {expression} uses undefined value '{e.attribute}' - unsupported, line {start_line.id}")
+            return None
+        except MixedPropertiesError as e:
+            # mixing properties in one expression has no clean rendering - fatal
+            raise ConfigError(
+                f"ifdef/ifndef expression {expression} at line {start_line.id} "
+                f"mixes attributes from several properties ({', '.join(e.properties)}) "
+                f"- this cannot be represented as roles")
 
     def _warn_about_nested(self, start_line: Line, end_line: Line):
         """go through lines from the start to the end index
@@ -85,10 +117,21 @@ class ConditionalsMap:
             logger.debug(f"  Found conditional at line {start_line.id}")
 
             # at this point the line at idx is a conditional
-            # if it is a single-line - ignore with a warning
+            # a single-line conditional (ifdef::attr[content]) is its own thing:
+            # no endif is involved, so process it before any endif-related logic
             if top_state.subtype == StateSubtype.SINGLE_LINE:
-                logger.debug(f"  Skipping SINGLE_LINE conditional")
-                logger.warning(f"Single-line conditional ignored, line {start_line.id}")
+                logger.debug(f"  Found single-line conditional at line {start_line.id}")
+                condition_values = self._resolve_values(top_state.get("operator"),
+                                                        top_state.get("expression"),
+                                                        start_line)
+                if condition_values is None:
+                    idx+=1
+                    continue
+                cond = Conditional(type = ConditionalType.SINGLE_LINE,
+                                   start_id = start_line.id,
+                                   end_id = start_line.id,
+                                   values = condition_values)
+                self.conditionals.append(cond)
                 idx+=1
                 continue
 
@@ -120,41 +163,14 @@ class ConditionalsMap:
                 idx+=1
                 continue
 
-            # parse the expression now
+            # parse the expression and resolve the values now
             expression = top_state.get("expression")
-            if not expression:
-                logger.debug(f"  Skipping (no expression)")
-                logger.warning(f"could not get the expression for ifdef/endif, line {start_line.id}")
-                end_ids_unsupported.append(end_line_id)
-                idx+=1
-                continue
-
             logger.debug(f"  Processing {operator}::{expression}[], lines {start_line.id}-{end_line_id}")
-            # if a + is used: we don't support this logic currently
-            if "+" in expression:
-                logger.warning(f"ifdef/ifndef expression using + unsupported, line {start_line.id}")
+            condition_values = self._resolve_values(operator, expression, start_line)
+            if condition_values is None:
                 end_ids_unsupported.append(end_line_id)
                 idx+=1
                 continue
-
-            # now the expression should be just one attribute or a few split by ","
-            condition_attributes = [attr.strip() for attr in expression.split(",") if attr.strip()]
-            try:
-                # resolves to ordered (property, value) pairs;
-                # ifndef gets the per-property complement;
-                # an empty result (single-value property) means "no roles"
-                condition_values = self.config.resolve_expression(operator, condition_attributes)
-            except UnknownAttributeError as e:
-                logger.warning(f"ifdef/ifndef expression {expression} uses undefined value '{e.attribute}' - unsupported, line {start_line.id}")
-                end_ids_unsupported.append(end_line_id)
-                idx+=1
-                continue
-            except MixedPropertiesError as e:
-                # mixing properties in one expression has no clean rendering - fatal
-                raise ConfigError(
-                    f"ifdef/ifndef expression {expression} at line {start_line.id} "
-                    f"mixes attributes from several properties ({', '.join(e.properties)}) "
-                    f"- this cannot be represented as roles")
 
             # if the delimited block stack situation is different, unsupported
             if start_line.state_stack.until_delim_or_root() != end_line.state_stack.until_delim_or_root():

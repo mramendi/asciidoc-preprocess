@@ -47,6 +47,25 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
         cond = cond_map.conditionals[idx]
         logger.debug(f"Processing conditional {idx}: {cond.type.name}, lines {cond.start_id}-{cond.end_id}, values: {', '.join(prop+':'+value for prop, value in cond.values)}")
 
+        # single-line conditional is its own thing - the line IS the conditional,
+        # so it is rewritten in place and the subsequent logic does not apply
+        if cond.type == ConditionalType.SINGLE_LINE:
+            if cond.start_id != cond.end_id:
+                raise RuntimeError(f"SINGLE_LINE conditional but start/end not equal, line {cond.start_id}")
+            cond_line = parsed.line_by_id(cond.start_id)
+            conditioned_content = cond_line.state_stack.top().get("content")
+            if not conditioned_content:
+                raise RuntimeError(f"SINGLE_LINE conditional but no parsed content, line {cond.start_id}")
+            if cond.values:
+                cond_line.content = "["+dotroles(cond.values)+"]#"+conditioned_content+"#"
+            else:
+                # empty role set (ifndef on a single-value property):
+                # directive removed, content left unconditioned
+                logger.info(f"Single-line conditional at line {cond.start_id} resolved to an empty role set - directive removed, content left unconditioned")
+                cond_line.content = conditioned_content
+            idx += 1
+            continue
+
         if not cond.values:
             # empty role set (ifndef on a single-value property):
             # no roles, but the markers are still removed by remove_conditionals
@@ -298,6 +317,9 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
 
 def remove_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
     for cond in cond_map.conditionals:
+        if cond.type == ConditionalType.SINGLE_LINE:
+            # the line was rewritten in place, not left as a marker - keep it
+            continue
         for id in [cond.start_id, cond.end_id]:
             parsed.remove_by_id(id)
 

@@ -170,6 +170,83 @@ class TestInlineDirectiveWarning(unittest.TestCase):
         self.assertNotIn("inline conditional directive", err)
 
 
+class TestSingleLineConditionals(unittest.TestCase):
+    CONFIG = ('{"properties": {'
+              '"otherprops": ["azure", "aws"], '
+              '"product": {"k8s": {"value": "openshift"}, "openshift": null}, '
+              '"audience": ["admin", "developer"], '
+              '"platform": ["edge"]}}')
+
+    def test_ifdef(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[Only on Azure.]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "[.otherprops:azure]#Only on Azure.#\n")
+
+    def test_ifdef_with_translation(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::k8s[Only with Kubernetes.]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "[.product:openshift]#Only with Kubernetes.#\n")
+
+    def test_ifndef_complement(self):
+        rc, out, err = run_preprocess(
+            input_text="ifndef::admin[Not for admins.]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "[.audience:developer]#Not for admins.#\n")
+
+    def test_ifndef_empty_complement_bare_content(self):
+        rc, out, err = run_preprocess(
+            input_text="ifndef::edge[Not edge-specific.]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        # single-value property: directive removed, content unconditioned
+        self.assertEqual(out, "Not edge-specific.\n")
+
+    def test_unknown_attribute_left_unchanged(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::ghost[Unknown attr.]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("undefined value 'ghost'", err)
+        self.assertEqual(out, "ifdef::ghost[Unknown attr.]\n")
+
+    def test_mid_line_single_line_warned_not_processed(self):
+        # asciidoctor also does not process this form - matches its behavior
+        rc, out, err = run_preprocess(
+            input_text="Text ifdef::azure[inline content] more text.\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("inline conditional directive", err)
+        self.assertEqual(out, "Text ifdef::azure[inline content] more text.\n")
+
+
+class TestTrailingContentWarning(unittest.TestCase):
+    CONFIG = '{"properties": {"otherprops": ["azure"]}}'
+
+    def test_trailing_content_warns_and_processes(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[] some trailing junk\nPara.\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("trailing content", err)
+        self.assertIn("not recognized by asciidoctor", err)
+        # the conditional is still processed (agreed behavior: warn only)
+        self.assertIn('[role="otherprops:azure"]', out)
+        # the trailing junk went away with the directive line
+        self.assertNotIn("junk", out)
+
+    def test_clean_directive_no_warning(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\nPara.\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("trailing content", err)
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
