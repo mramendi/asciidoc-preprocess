@@ -234,7 +234,16 @@ class Parsed:
             line.state_stack.copy(starting_state_stack)
             line.state_stack.push(State(StateType.LINE_COMMENT, StateSubtype.NORMAL))
             return starting_state_stack
-        
+
+        # check for inline (mid-line) conditional directives
+        # these do not start the line, so they are NOT processed as
+        # conditionals by this tool - warn so the user knows they are
+        # silently left unchanged (important for lint-style runs)
+        # note: verbatim blocks and line comments return above, so code
+        # examples and comments mentioning directives do not trigger this
+        if regexes.INLINE_CONDITIONAL.search(clean_text):
+            logger.warning(f"inline conditional directive (not at line start) on line {line.id} - unsupported, left unchanged")
+
         # process an attribute definition
         if regexes.ATTRIBUTE_DEFINITION.match(clean_text):
             line.state_stack.copy(starting_state_stack)

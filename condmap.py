@@ -1,6 +1,8 @@
 from parser import Parsed
 from line_types import Line, State, StateType, StateSubtype, StateStack
-from typing import Optional, List, Set
+from condconfig import (ConditionalsConfig, ConfigError, UnknownAttributeError,
+                        MixedPropertiesError, RolePair)
+from typing import List
 from enum import Enum, auto
 from dataclasses import dataclass
 import logging
@@ -22,15 +24,15 @@ class Conditional:
     type: ConditionalType
     start_id: int
     end_id: int
-    values: Set[str]
+    values: List[RolePair] # ordered (property, value) pairs; empty = no roles
 
 
 class ConditionalsMap:
     conditionals: List[Conditional] = [] # type hint for IDE
-    def __init__(self, parsed: Parsed, values: Set[str]):
+    def __init__(self, parsed: Parsed, config: ConditionalsConfig):
         self.parsed = parsed
         self.conditionals = []
-        self.values = values
+        self.config = config
         self._make_map()
 
     def pretty(self) -> str:
@@ -43,7 +45,7 @@ class ConditionalsMap:
         result.append("CONDITIONALS MAP")
         result.append("=" * 80)
         for cond in self.conditionals:
-            values_str = ", ".join(sorted(cond.values))
+            values_str = ", ".join(f"{prop}:{value}" for prop, value in cond.values)
             result.append(f"{cond.type.name}: lines {cond.start_id}-{cond.end_id}, values: {values_str}")
         result.append("=" * 80)
         return "\n".join(result)
@@ -135,16 +137,24 @@ class ConditionalsMap:
                 idx+=1
                 continue
 
-            # now the expression should be just one attribute or a few split by "," 
-            condition_values=set([attr.strip() for attr in expression.split(",") if attr.strip()])
-            if not condition_values.issubset(self.values):
-                logger.warning(f"ifdef/ifndef expression {expression} uses undefined value - unsupported, line {start_line.id}")
+            # now the expression should be just one attribute or a few split by ","
+            condition_attributes = [attr.strip() for attr in expression.split(",") if attr.strip()]
+            try:
+                # resolves to ordered (property, value) pairs;
+                # ifndef gets the per-property complement;
+                # an empty result (single-value property) means "no roles"
+                condition_values = self.config.resolve_expression(operator, condition_attributes)
+            except UnknownAttributeError as e:
+                logger.warning(f"ifdef/ifndef expression {expression} uses undefined value '{e.attribute}' - unsupported, line {start_line.id}")
                 end_ids_unsupported.append(end_line_id)
                 idx+=1
                 continue
-            # revert the values if ifndef
-            if operator == "ifndef":
-                condition_values = self.values - condition_values
+            except MixedPropertiesError as e:
+                # mixing properties in one expression has no clean rendering - fatal
+                raise ConfigError(
+                    f"ifdef/ifndef expression {expression} at line {start_line.id} "
+                    f"mixes attributes from several properties ({', '.join(e.properties)}) "
+                    f"- this cannot be represented as roles")
 
             # if the delimited block stack situation is different, unsupported
             if start_line.state_stack.until_delim_or_root() != end_line.state_stack.until_delim_or_root():
