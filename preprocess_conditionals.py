@@ -345,7 +345,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                 # if we needed to jump we already continued
                 current_line = parsed.next_line(current_line)
             if not current_line:
-                raise RuntimeError(f"While processing block conditional from line {cond.id} hit EOF instead of endif")
+                raise RuntimeError(f"While processing block conditional from line {cond.start_id} hit EOF instead of endif")
         idx += 1
 
 def remove_conditionals(parsed: Parsed, cond_map: ConditionalsMap):

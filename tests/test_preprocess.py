@@ -372,6 +372,36 @@ class TestFirstLineConditional(unittest.TestCase):
                          "+\ncommon continuation\n")
 
 
+class TestBlockWalkEOF(unittest.TestCase):
+    """Regression test: the BLOCKS-walk EOF error path referenced
+       cond.id (nonexistent attribute), raising AttributeError and
+       masking the real diagnostic. Reached by crafting a conditional
+       whose delimited-block jump skips past its own endif line."""
+
+    def test_eof_error_message_uses_start_id(self):
+        from lineparser import Parsed
+        from condlogger import CondLogger
+        from condmap import ConditionalsMap, Conditional, ConditionalType
+        import preprocess_conditionals as pc
+
+        cond_logger = CondLogger("test", False)
+        lines = ["ifdef::azure[]", "====", "content",
+                 "endif::[]", "====", "trailing"]
+        parsed = Parsed(lines, cond_logger)
+        cond_map = ConditionalsMap(parsed, None, cond_logger)
+        # bypass classification: a BLOCKS conditional whose end (the
+        # endif at id 4) sits inside a block the walk jumps over (2-5)
+        cond_map.conditionals = [Conditional(
+            type=ConditionalType.BLOCKS,
+            start_id=1, end_id=4,
+            values=[("otherprops", "azure")])]
+        with self.assertRaises(RuntimeError) as cm:
+            pc.process_conditionals(parsed, cond_map)
+        # the message must name the start line - previously this raised
+        # AttributeError: 'Conditional' object has no attribute 'id'
+        self.assertIn("from line 1", str(cm.exception))
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
