@@ -255,8 +255,9 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                             if walking_line.state_stack.top().type in [StateType.CONDITIONAL,
                                                                        StateType.ATTRIBUTE_DEFINITION,
                                                                        StateType.LINE_COMMENT]:
-                                # skip nontext lines
-                                walking_line = parsed.next_line(walking_line)
+                                # skip nontext lines (but NOT blank lines - they
+                                # matter for list termination)
+                                walking_line = parsed.next_content_line(walking_line, skip_blank=False)
                                 continue
 
                             if is_in_list(walking_line.state_stack, current_line.id, False):
@@ -271,17 +272,17 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                         # If we exited by hitting endif, check what comes after to determine completeness
                         if not complete_list:
                             logger.debug(f"      Reached endif without finding post-list content - checking after endif")
-                            check_line = parsed.next_line(parsed.line_by_id(cond.end_id))
+                            # the first content line STRICTLY AFTER the endif.
+                            # NOTE the double call: next_content_line returns the
+                            # given line as-is if it is already content, so the
+                            # next_line hop is what establishes "strictly after"
+                            # (it happens to be redundant here because the endif
+                            # is itself a CONDITIONAL-type line that gets skipped,
+                            # but we do not rely on that). None at end of document.
+                            check_line = parsed.next_content_line(
+                                parsed.next_line(parsed.line_by_id(cond.end_id)))
 
-                            # Skip blank lines and non-text lines
-                            while check_line:
-                                if (check_line.content.strip() == "" or
-                                    check_line.state_stack.top().type in [StateType.CONDITIONAL,
-                                                                          StateType.ATTRIBUTE_DEFINITION,
-                                                                          StateType.LINE_COMMENT]):
-                                    check_line = parsed.next_line(check_line)
-                                    continue
-
+                            if check_line:
                                 # Found first content line after endif
                                 if is_in_list(check_line.state_stack, current_line.id, False):
                                     logger.debug(f"        List continues at line {check_line.id} - not complete")
@@ -292,9 +293,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                                     complete_list = True
                                     # Set the line_after_list to the endif line
                                     line_after_list = parsed.line_by_id(cond.end_id)
-                                break
                             else:
-                                # While loop exited normally (check_line became None = EOF)
                                 logger.debug(f"        EOF after endif - complete list")
                                 complete_list = True
                                 # Set the line_after_list to the endif line

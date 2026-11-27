@@ -380,14 +380,13 @@ class ConditionalsMap:
                 continue
 
             # for several cases we want to know the next line after the conditional ends
-            # (that is not a conditional or attribute line or comment or blank) 
+            # (that is not a conditional or attribute line or comment or blank)
             # note the line might not even exist (end of file)
-            next_line = self.parsed.next_line(end_line)
-            while (next_line and ((next_line.content.strip() =="") or
-                next_line.state_stack.top().type in [StateType.CONDITIONAL,
-                                                    StateType.LINE_COMMENT,
-                                                    StateType.ATTRIBUTE_DEFINITION])):
-                next_line = self.parsed.next_line(next_line)
+            # NOTE the double call: next_content_line returns the given line
+            # as-is if it is already content, so the next_line hop is what
+            # establishes "strictly after the endif" - see the fuller comment
+            # in process_conditionals
+            next_line = self.parsed.next_content_line(self.parsed.next_line(end_line))
             if next_line:
                 next_line_state_stack = next_line.state_stack.duplicate()
             else:
@@ -482,17 +481,13 @@ class ConditionalsMap:
                 (last_line_top_state == first_line_top_state)): 
 
                 # we already know the last conditioned line is in this same list item
-                # now we want to know if the next line 
-                # (that is not a conditional or attribute line or comment or blank) 
+                # now we want to know if the next line
+                # (that is not a conditional or attribute line or comment or blank)
                 # is parsed as a part of this same list item
                 # note the line might not even exist (end of file) in which cases this is
                 # a complete list item
-                next_line = self.parsed.next_line(end_line)
-                while (next_line and ((next_line.content.strip() =="") or
-                   next_line.state_stack.top().type in [StateType.CONDITIONAL,
-                                                        StateType.LINE_COMMENT,
-                                                        StateType.ATTRIBUTE_DEFINITION])):
-                    next_line = self.parsed.next_line(next_line)
+                # (double call as above: strictly after the endif)
+                next_line = self.parsed.next_content_line(self.parsed.next_line(end_line))
 
                 part_start_list_item = False
 

@@ -164,6 +164,24 @@ class Parsed:
             return None
         return self.lines[index + 1]
 
+    def next_content_line(self, line: Optional[Line], skip_blank: bool = True) -> Optional[Line]:
+        """Walk forward from the given line to the next CONTENT line: one that
+           is not a conditional marker, line comment, or attribute definition,
+           and (unless skip_blank is False) not blank. Returns None at the end
+           of the document, or None if the given line itself is None.
+           NOTE: if the given line is already content, it is returned as-is.
+           Single shared implementation for all 'skip non-text lines' walks -
+           these were previously duplicated in condmap and processing, and the
+           copies had drifted apart (see the content-line resolution fixes)."""
+        current = line
+        while current and (
+                (skip_blank and current.content.strip() == "") or
+                current.state_stack.top().type in [StateType.CONDITIONAL,
+                                                   StateType.LINE_COMMENT,
+                                                   StateType.ATTRIBUTE_DEFINITION]):
+            current = self.next_line(current)
+        return current
+
     def pretty(self) -> str:
         """Return a readable representation of the parsed document for debugging"""
         result = []
