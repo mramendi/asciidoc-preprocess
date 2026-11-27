@@ -509,6 +509,35 @@ class TestProcessingModeDiagnostics(unittest.TestCase):
         self.assertNotIn("WARNING", out)
 
 
+class TestEmptyExpression(unittest.TestCase):
+    """Regression test: an expression with no attribute names (ifdef::, [])
+       used to raise ConfigError and abort the entire run; it must be
+       reported and skipped per-conditional, in both modes"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_processing_mode_skips_and_continues(self):
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::, []\nbad conditional\nendif::[]\n\n"
+                        "ifdef::azure[]\ngood conditional\nendif::[]\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        # the bad conditional is left unchanged and reported
+        self.assertIn("ifdef::, []", out)
+        self.assertIn("no attribute names", err)
+        self.assertIn("UNSUPPORTED", err)
+        # the rest of the file is still processed
+        self.assertIn('[role="otherprops:azure"]', out)
+
+    def test_lint_mode_reports_and_continues(self):
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::, []\nbad conditional\nendif::[]\n\n"
+                        "ifdef::azure[]\ngood conditional\nendif::[]\n"),
+            config_json=self.CONFIG,
+            extra_args=["--lint"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("UNSUPPORTED:1:ifdef/ifndef expression ', ' contains no attribute names", out)
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 

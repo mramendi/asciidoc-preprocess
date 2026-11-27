@@ -87,6 +87,15 @@ class ConditionalsMap:
             return None
         # now the expression should be just one attribute or a few split by ","
         condition_attributes = [attr.strip() for attr in expression.split(",") if attr.strip()]
+        if not condition_attributes:
+            # e.g. ifdef::, [] - an expression with no attribute names at all;
+            # skip THIS conditional (like other bad expressions) rather than
+            # aborting the whole run; the cond_logger entry makes it visible
+            # in lint mode (stdout) and, via the flush, on stderr when processing
+            logger.warning(f"ifdef/ifndef expression '{expression}' contains no attribute names, line {start_line.id}")
+            self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,
+                                 f"ifdef/ifndef expression '{expression}' contains no attribute names")
+            return None
         if self.config is None:
             # linting without a configuration: no value checks,
             # raw attributes as display-only values
