@@ -79,6 +79,11 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
 
         if cond.type == ConditionalType.PARTIAL:
             logger.debug(f"  Branch: PARTIAL - adding inline roles")
+            # use the content lines resolved during classification:
+            # conditional markers and comments before the content, and
+            # blank lines before the endif, must not receive the markup
+            first_line = parsed.line_by_id(cond.first_content_id)
+            last_line = parsed.line_by_id(cond.last_content_id)
             first_line.prepend("["+dotroles(cond.values)+"]#")
             last_line.append("#")
         elif cond.type == ConditionalType.TABLE_ROWS:
@@ -109,6 +114,10 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
 
         elif cond.type == ConditionalType.PART_START_LIST_ITEM:
             logger.debug(f"  Branch: PART_START_LIST_ITEM - adding inline roles to partial list item")
+            # the content lines from classification (markers/comments before
+            # the list item must not be mistaken for the item's first line)
+            first_line = parsed.line_by_id(cond.first_content_id)
+            last_line = parsed.line_by_id(cond.last_content_id)
             marker = first_line.state_stack.top().get("marker")
             if not marker:
                 raise RuntimeError(f"Classified as PART_START_LIST_ITEM but no marker found in state, line {first_line.id}")
@@ -118,6 +127,9 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
         elif cond.type == ConditionalType.GROUP_START_LIST_ITEM:
             logger.debug(f"  Branch: GROUP_START_LIST_ITEM - processing joint list item group")
             try:
+                # the content lines from classification, as above
+                first_line = parsed.line_by_id(cond.first_content_id)
+                last_line = parsed.line_by_id(cond.last_content_id)
                 marker = first_line.state_stack.top().get("marker")
                 if not marker:
                     raise RuntimeError(f"Classified as GROUP_START_LIST_ITEM but no marker found in state, line {first_line.id}")
@@ -137,8 +149,8 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                        cond_map.conditionals[idx].start_id == next_line_id):
 
                     cond = cond_map.conditionals[idx]
-                    first_line = parsed.next_line(parsed.line_by_id(cond.start_id))
-                    last_line = parsed.previous_line(parsed.line_by_id(cond.end_id))
+                    first_line = parsed.line_by_id(cond.first_content_id)
+                    last_line = parsed.line_by_id(cond.last_content_id)
 
                     # error out if this does not have the same marker
                     if first_line.state_stack.top().get("marker") != marker:

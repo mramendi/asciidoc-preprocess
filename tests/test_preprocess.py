@@ -394,12 +394,82 @@ class TestBlockWalkEOF(unittest.TestCase):
         cond_map.conditionals = [Conditional(
             type=ConditionalType.BLOCKS,
             start_id=1, end_id=4,
-            values=[("otherprops", "azure")])]
+            values=[("otherprops", "azure")],
+            first_content_id=2, last_content_id=3)]
         with self.assertRaises(RuntimeError) as cm:
             pc.process_conditionals(parsed, cond_map)
         # the message must name the start line - previously this raised
         # AttributeError: 'Conditional' object has no attribute 'id'
         self.assertIn("from line 1", str(cm.exception))
+
+
+class TestContentLineResolution(unittest.TestCase):
+    """Regression tests for classification/processing line disagreement:
+       role markup must land on the content lines resolved during
+       classification, and leading block prefixes route to the BLOCKS walk
+       (or stay unsupported), not to the direct-manipulation branches"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_leading_block_prefix_left_unsupported(self):
+        # '[.bt]' inside the conditional, conditional ending mid-paragraph:
+        # was misclassified PARTIAL and the prefix line was corrupted
+        # ('[.otherprops:azure]#[.bt]'); now conservatively unsupported
+        input_text = "text\nifdef::azure[]\n[.bt]\nmore text\nendif::[]\neven more\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, input_text) # left unchanged
+
+    def test_leading_comment_roles_on_content(self):
+        # comments are transparent: roles go on the content line, not the
+        # comment line (previously the roles landed on the comment)
+        rc, out, err = run_preprocess(
+            input_text="text\nifdef::azure[]\n// note\nmore text\nendif::[]\neven more\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "text\n// note\n[.otherprops:azure]#more text#\neven more\n")
+
+    def test_prefix_before_complete_list_role_merged(self):
+        # block attributes inside the conditional, whole list conditioned:
+        # the BLOCKS walk merges the role into the attributes line
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n[.prefix]\n* item text\nendif::[]\n\nafter para\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[.prefix,role="otherprops:azure"]\n* item text\n\nafter para\n')
+
+    def test_prefix_before_partial_list_item_no_crash(self):
+        # list item continues past the endif: previously a RuntimeError
+        # (no marker on the prefix line); now the walk merges the role into
+        # the prefix line and slugs the item. NOTE: the merged block role
+        # also covers the item continuation outside the conditional -
+        # a known imperfection to revisit, pinned here as current behavior
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\n[.prefix]\n* item text\nmore of item\n"
+                        "endif::[]\nafter\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn('[.prefix,role="otherprops:azure"]', out)
+        self.assertIn("* [.otherprops:azure]#{empty}# item text", out)
+
+    def test_trailing_blank_no_stray_hash(self):
+        # a blank line before endif must not receive the closing '#'
+        rc, out, err = run_preprocess(
+            input_text="text before\nifdef::azure[]\nmore text\n\nendif::[]\nafter\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "text before\n[.otherprops:azure]#more text#\n\nafter\n")
+
+    def test_title_inside_block_conditional(self):
+        # pins BLOCKS-walk behavior: the role line goes above the title
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n.Some title\n----\ncontent\n----\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="otherprops:azure"]\n.Some title\n----\ncontent\n----\n')
 
 
 class TestCliSelection(unittest.TestCase):

@@ -28,6 +28,14 @@ class Conditional:
     start_id: int
     end_id: int
     values: List[RolePair] # ordered (property, value) pairs; empty = no roles
+    # the first/last CONTENT lines as resolved during classification
+    # (skipping conditional markers and comments, but NOT block prefixes -
+    # see the skip loops in _make_map). Used by the processing branches that
+    # manipulate lines directly (PARTIAL, list item types); the BLOCKS walk
+    # instead starts at the raw line after start_id because it handles
+    # block prefixes itself.
+    first_content_id: int
+    last_content_id: int
 
 
 class ConditionalsMap:
@@ -177,7 +185,9 @@ class ConditionalsMap:
                 cond = Conditional(type = ConditionalType.SINGLE_LINE,
                                    start_id = start_line.id,
                                    end_id = start_line.id,
-                                   values = condition_values)
+                                   values = condition_values,
+                                   first_content_id = start_line.id,
+                                   last_content_id = start_line.id)
                 self.conditionals.append(cond)
                 idx+=1
                 continue
@@ -280,17 +290,24 @@ class ConditionalsMap:
                 continue
 
             # skip what is not content at all (blank lines ARE content)
+            # NOTE: BLOCK_PREFIX (block attributes / block title lines) was
+            # deliberately REMOVED from this skip list: a prefix is not
+            # transparent - it binds to the block that follows it, so a
+            # conditional body starting with a prefix must be handled by the
+            # BLOCKS walk (which merges the role into the prefix line) or
+            # left unsupported, not treated as if the prefix were not there.
+            # If a real-life document surfaces that needs prefix skipping
+            # here, revisit this decision.
             failout = False
             while True:
                 if (not first_line) or (first_line.id == end_line.id):
                     self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "Conditional with no content")
                     failout = True
                     break
-                if not first_line.state_stack.top().type in [StateType.CONDITIONAL, 
-                                                                   StateType.BLOCK_PREFIX,
+                if not first_line.state_stack.top().type in [StateType.CONDITIONAL,
                                                                    StateType.LINE_COMMENT]:
                     # also check for block comment
-                    if not ((first_line.state_stack.top().type == StateType.DELIMITED_BLOCK) and 
+                    if not ((first_line.state_stack.top().type == StateType.DELIMITED_BLOCK) and
                             (first_line.state_stack.top().get("delimiter")[0] == "/")):
                             break
                 first_line = self.parsed.next_line(first_line)
@@ -300,6 +317,8 @@ class ConditionalsMap:
                 continue
 
             # find first NON BLANK line (which is also content)
+            # (BLOCK_PREFIX removed from the skip list here too - see the
+            #  note at the first skip loop above)
             first_non_blank_line = first_line
             failout = False
             while True:
@@ -308,8 +327,7 @@ class ConditionalsMap:
                     failout = True
                     break
                 if first_non_blank_line.content.strip() != "":
-                    if not first_non_blank_line.state_stack.top().type in [StateType.CONDITIONAL, 
-                                                                    StateType.BLOCK_PREFIX,
+                    if not first_non_blank_line.state_stack.top().type in [StateType.CONDITIONAL,
                                                                     StateType.LINE_COMMENT]:
                         # also check for block comment
                         if not ((first_non_blank_line.state_stack.top().type == StateType.DELIMITED_BLOCK) and 
@@ -390,7 +408,9 @@ class ConditionalsMap:
                     cond = Conditional(type = ConditionalType.TABLE_ROWS,
                                         start_id = start_line.id,
                                         end_id = end_line_id,
-                                        values = condition_values)
+                                        values = condition_values,
+                                        first_content_id = first_line.id,
+                                        last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
                     end_ids_unsupported |= self._warn_about_nested(first_line, last_line)
                     idx = self.parsed.index(end_line)+1
@@ -418,7 +438,9 @@ class ConditionalsMap:
                     cond = Conditional(type = ConditionalType.PARTIAL,
                                         start_id = start_line.id,
                                         end_id = end_line_id,
-                                        values = condition_values)
+                                        values = condition_values,
+                                        first_content_id = first_line.id,
+                                        last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
                     end_ids_unsupported |= self._warn_about_nested(first_line, last_line)
                     idx = self.parsed.index(end_line)+1
@@ -466,7 +488,9 @@ class ConditionalsMap:
                     cond = Conditional(type = ConditionalType.SINGLE_LIST_ITEM,
                                         start_id = start_line.id,
                                         end_id = end_line_id,
-                                        values = condition_values)
+                                        values = condition_values,
+                                        first_content_id = first_line.id,
+                                        last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
                     self._warn_about_nested(first_line, last_line)
                     idx = self.parsed.index(end_line)+1
@@ -497,7 +521,9 @@ class ConditionalsMap:
                 cond = Conditional(type = type,
                     start_id = start_line.id,
                     end_id = end_line_id,
-                    values = condition_values)
+                    values = condition_values,
+                    first_content_id = first_line.id,
+                    last_content_id = last_non_blank_line.id)
                 self.conditionals.append(cond)
                 self._warn_about_nested(first_line, last_line)
                 idx = self.parsed.index(end_line)+1
@@ -605,7 +631,9 @@ class ConditionalsMap:
                     cond = Conditional(type = ConditionalType.BLOCKS,
                                         start_id = start_line.id,
                                         end_id = end_line_id,
-                                        values = condition_values)
+                                        values = condition_values,
+                                        first_content_id = first_line.id,
+                                        last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
                     end_ids_unsupported |= self._warn_about_nested(first_line, last_line)
                     idx = self.parsed.index(end_line)+1
@@ -623,7 +651,9 @@ class ConditionalsMap:
                         cond = Conditional(type = ConditionalType.PARTIAL,
                             start_id = start_line.id,
                             end_id = end_line_id,
-                            values = condition_values)
+                            values = condition_values,
+                            first_content_id = first_line.id,
+                            last_content_id = last_non_blank_line.id)
                         self.conditionals.append(cond)
                         end_ids_unsupported |= self._warn_about_nested(first_line, last_line)
                         idx = self.parsed.index(end_line)+1
