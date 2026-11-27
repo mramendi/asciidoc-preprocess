@@ -1028,6 +1028,48 @@ class TestCliOptions(unittest.TestCase):
             self.assertFalse(any(e["severity"] == "FATAL" for e in entries))
 
 
+class TestParserEdgeWarnings(unittest.TestCase):
+    """Parser-level FORMAT/DISCOURAGED diagnostics: reported, document
+       unchanged (diagnostics only, no transformation)"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_single_plus_not_a_joiner(self):
+        input_text = "Para.\n+\nAfter.\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("single + is not a valid joiner", err)
+        self.assertEqual(out, input_text)
+
+    def test_plus_immediately_after_plus(self):
+        input_text = "* item\n+\n+\njoined\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("+ continuation marker immediately after another +", err)
+        self.assertEqual(out, input_text)
+
+    def test_table_attribute_defined_twice(self):
+        # the duplicate check walks back over MULTIPLE block attribute
+        # lines before a table; a duplicate key within ONE line (e.g.
+        # [cols=2,cols=3]) is silently absorbed by the attribute parse
+        input_text = "[cols=2]\n[cols=3]\n|===\n| a | b\n|===\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("Attribute cols defined twice for table", err)
+        self.assertEqual(out, input_text)
+
+    def test_section_title_inside_delimited_block(self):
+        # DISCOURAGED (lint-mode only); fires in NON-verbatim blocks -
+        # verbatim block content never reaches the section-header check
+        input_text = "====\n== Not a section\ncontent\n====\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, input_text) # unchanged, no stderr noise
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG,
+                                      extra_args=["--lint"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("DISCOURAGED:2:Section title inside delimited block", out)
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
