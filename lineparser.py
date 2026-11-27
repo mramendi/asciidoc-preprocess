@@ -442,15 +442,20 @@ class Parsed:
                 cell_boundary_idx = cell_boundaries[idx]
 
                 # parse spec, if any
+                # NOTE: the END regexes use re.search, not re.match - the spec sits
+                # at the END of the preceding cell's content region, which may also
+                # contain content ('| a 1.2+| b'). Ruby's String#match (used by
+                # asciidoctor with CellSpecEndRx) is unanchored like re.search;
+                # the original re.match port never matched specs after content
                 spec_match = None
                 if cell_boundary_idx > 0:
                     if idx == 0:
                         pre_separator = clean_text[:cell_boundary_idx]
                         if not (spec_match := regexes.CELL_SPEC_START_RX.match(pre_separator)):
-                            spec_match = regexes.CELL_SPEC_END_RX.match(pre_separator)
+                            spec_match = regexes.CELL_SPEC_END_RX.search(pre_separator)
                     else:
                         inter_separator = clean_text[cell_boundaries[idx-1]+1:cell_boundary_idx]
-                        spec_match = regexes.CELL_SPEC_END_RX.match(inter_separator)
+                        spec_match = regexes.CELL_SPEC_END_RX.search(inter_separator)
 
                 colspan = 1
                 rowspan = 1

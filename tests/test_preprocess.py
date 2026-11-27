@@ -1336,6 +1336,93 @@ class TestTreeScript(unittest.TestCase):
                           (outdir / "one.adoc").read_text())
 
 
+class TestTableSpansAndSpecs(unittest.TestCase):
+    """Table deep features: rowspan/colspan specs, spec-at-end-of-cell-content
+       (the re.search fix - Ruby's String#match is unanchored), spec-lookalike
+       content (bug-compatible with asciidoctor), and multi-line cells.
+       All grids verified against asciidoctor 2.0.26 rendering first."""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_rowspan_spec_after_content_conditional_on_following_rows(self):
+        # '| a 1.2+| b': the spec sits at the END of cell a's content region -
+        # the canonical rowspan idiom. b spans rows 1-2, so row 2 is just 'c'
+        # and row 3 is 'd | e'; the conditional covers exactly rows 2-3
+        rc, out, err = run_preprocess(
+            input_text=("[cols=2]\n|===\n| a 1.2+| b\nifdef::azure[]\n"
+                        "| c\n| d | e\nendif::[]\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=2]\n|===\n| a 1.2+| b\n"
+                         "|[.otherprops:azure]#{empty}#  c\n"
+                         "|[.otherprops:azure]#{empty}#  d | e\n|===\n")
+
+    def test_rowspan_conditional_on_span_start_row(self):
+        # conditional covering the rowspan start row and the spanned row
+        rc, out, err = run_preprocess(
+            input_text=("[cols=2]\n|===\nifdef::azure[]\n| a 1.2+| b\n"
+                        "| c\nendif::[]\n| d | e\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=2]\n|===\n"
+                         "|[.otherprops:azure]#{empty}#  a 1.2+| b\n"
+                         "|[.otherprops:azure]#{empty}#  c\n"
+                         "| d | e\n|===\n")
+
+    def test_colspan_spec_at_line_start(self):
+        # '2+| wide': colspan spec before the first delimiter of a line.
+        # The slug goes after the first SEPARATOR - which on this line sits
+        # after the spec, keeping the spec attached to its delimiter
+        rc, out, err = run_preprocess(
+            input_text=("[cols=3]\n|===\nifdef::azure[]\n| a | b | c\n"
+                        "2+| wide | tail\nendif::[]\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=3]\n|===\n"
+                         "|[.otherprops:azure]#{empty}#  a | b | c\n"
+                         "2+|[.otherprops:azure]#{empty}#  wide | tail\n|===\n")
+
+    def test_spec_lookalike_content_is_spec_bug_compatible(self):
+        # PINNED BUG-COMPATIBILITY (asciidoctor-verified): a cell whose
+        # content ends in whitespace + '2+' IS a colspan spec in asciidoctor
+        # (the format is genuinely ambiguous) - 'total 2+' spans the row, so
+        # 'a' on the next line is MID-ROW and this conditional is correctly
+        # rejected as not containing whole rows
+        input_text = "[cols=2]\n|===\n| total 2+| x\nifdef::azure[]\n| a | b\nendif::[]\n|===\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("does not contain only whole rows", err)
+        self.assertEqual(out, input_text) # left unchanged
+
+    def test_nonspec_numeric_content_stays_content(self):
+        # 'v1.2+' has no whitespace before the digits, so it is NOT a spec
+        # (asciidoctor-verified: renders as literal content) - the following
+        # rows are clean row starts and the conditional processes
+        rc, out, err = run_preprocess(
+            input_text=("[cols=2]\n|===\n| version v1.2+| z\nifdef::azure[]\n"
+                        "| a | b\nendif::[]\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=2]\n|===\n| version v1.2+| z\n"
+                         "|[.otherprops:azure]#{empty}#  a | b\n|===\n")
+
+    def test_multiline_cell_then_conditional_rows(self):
+        # a line without separators continues the cell (IN_CELL); the next
+        # separator line is a clean row start
+        rc, out, err = run_preprocess(
+            input_text=("[cols=2]\n|===\n| a | b\ncontinued cell content\n"
+                        "ifdef::azure[]\n| c | d\n| e | f\nendif::[]\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=2]\n|===\n| a | b\ncontinued cell content\n"
+                         "|[.otherprops:azure]#{empty}#  c | d\n"
+                         "|[.otherprops:azure]#{empty}#  e | f\n|===\n")
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
