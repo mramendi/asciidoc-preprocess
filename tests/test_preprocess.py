@@ -341,6 +341,37 @@ class TestPartialClassification(unittest.TestCase):
                          "text before\n[.otherprops:azure]#mid text#\ntext after\n")
 
 
+class TestFirstLineConditional(unittest.TestCase):
+    """Regression test: conditional on the very first line of a document
+       used to crash the group detection (None previous_line deref)"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_conditional_on_first_line_no_crash(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n* item one\nendif::[]\ncontinuation\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        # partial start of list item, no group possible before it
+        self.assertEqual(out,
+                         "* [.otherprops:azure]#item one#\ncontinuation\n")
+
+    def test_group_detection_still_works_after_first_line(self):
+        # sanity: adjacent conditionals over list items with a shared
+        # continuation still form a group when not on the first line
+        rc, out, err = run_preprocess(
+            input_text=("Intro paragraph.\n\n"
+                        "ifdef::azure[]\n* azure step\nendif::[]\n"
+                        "ifdef::aws[]\n* aws step\nendif::[]\n"
+                        "+\ncommon continuation\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "Intro paragraph.\n\n"
+                         "* [.otherprops:azure]#azure step#\n"
+                         "[.otherprops:aws]#aws step#\n"
+                         "+\ncommon continuation\n")
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 

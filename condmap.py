@@ -475,7 +475,11 @@ class ConditionalsMap:
                 # a group must have strictly no lines in between conditionals
                 # this allows us a backward pass on self.conditionals with strict criteria
                 group = False
-                potential_last_line_id = self.parsed.previous_line(start_line).id
+                # if the conditional is the first line of the document there is
+                # no previous line - and no possible group before it either,
+                # so use a sentinel no conditional end_id can match
+                prev_cond_line = self.parsed.previous_line(start_line)
+                potential_last_line_id = prev_cond_line.id if prev_cond_line else None
                 for cond_idx in range(len(self.conditionals)-1,-1,-1):
                     if self.conditionals[cond_idx].end_id != potential_last_line_id:
                         break
