@@ -484,6 +484,12 @@ def main():
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
+    # In processing mode the collected lint entries would otherwise be
+    # silently discarded - flush them to stderr (without DISCOURAGED,
+    # which describes supported constructs and is lint-mode information)
+    if not args.lint:
+        cond_logger.flush(sys.stderr, include_discouraged=False)
+
     # Write debug output if requested
     if args.debug_output:
         try:

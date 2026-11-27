@@ -308,8 +308,9 @@ class TestPartialClassification(unittest.TestCase):
         # left unchanged
         self.assertIn("ifdef::azure[]", out)
         self.assertNotIn("]#", out)
-        # the diagnostic is reported via the lint channel
-        # (processing-mode stderr reporting is a separate open issue)
+        # the diagnostic is reported on stderr in processing mode
+        self.assertIn("ends mid-paragraph", err)
+        # and in the lint channel
         rc, out, err = run_preprocess(
             input_text=input_text,
             config_json=self.CONFIG,
@@ -470,6 +471,42 @@ class TestContentLineResolution(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(out,
                          '[role="otherprops:azure"]\n.Some title\n----\ncontent\n----\n')
+
+
+class TestProcessingModeDiagnostics(unittest.TestCase):
+    """Processing mode must not silently discard lint entries: they are
+       flushed to stderr (without DISCOURAGED, which is lint-only)"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_unsupported_reported_on_stderr(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\npara one\n\npara two\nendif::[]\nafter\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("UNSUPPORTED", err)
+        self.assertIn("ends mid-paragraph", err)
+
+    def test_discouraged_not_on_stderr_in_processing_mode(self):
+        # a genuine PARTIAL is DISCOURAGED - supported, so processing mode
+        # stays quiet about it; lint mode reports it
+        input_text = "text\nifdef::azure[]\nmid text\nendif::[]\nafter\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("DISCOURAGED", err)
+        self.assertNotIn("part of a paragraph", err)
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG,
+                                      extra_args=["--lint"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("DISCOURAGED", out)
+
+    def test_stdout_clean_of_diagnostics_in_processing_mode(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\npara one\n\npara two\nendif::[]\nafter\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        # the document (left unchanged here) is the only stdout content
+        self.assertNotIn("UNSUPPORTED", out)
+        self.assertNotIn("WARNING", out)
 
 
 class TestCliSelection(unittest.TestCase):

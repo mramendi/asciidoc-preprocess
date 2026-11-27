@@ -57,3 +57,22 @@ class CondLogger:
     def get_entries(self):
         """Return all logged entries for serialization."""
         return self.entries
+
+    def flush(self, stream, include_discouraged: bool = True):
+        """Print all collected entries to the given stream.
+
+        Used in processing mode, where stdout can carry the processed
+        document: the entries collected in the CondLogger would otherwise
+        be silently discarded. DISCOURAGED entries can be excluded - they
+        describe supported-but-discouraged constructs and are normally
+        only interesting in lint mode.
+        """
+        import sys
+        for entry in self.entries:
+            if (not include_discouraged) and entry["severity"] == "DISCOURAGED":
+                continue
+            line_range = str(entry["start_line"])
+            if "end_line" in entry:
+                line_range += f"-{entry['end_line']}"
+            print(f"{self.filename}:{entry['severity']}:{line_range}:{entry['message']}",
+                  file=stream or sys.stderr)
