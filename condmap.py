@@ -188,6 +188,14 @@ class ConditionalsMap:
             if delim_state:
                 if delim_state.subtype in [StateSubtype.VERBATIM,
                                            StateSubtype.TABLE_UNSUPPORTED]:
+                    # an endif whose matching start was already rejected above is
+                    # not a new finding - skip it silently instead of logging the
+                    # same rejection twice (the END handling further below would
+                    # do this dedup, but this check runs first)
+                    if (top_state.subtype == StateSubtype.END and
+                            start_line.id in end_ids_unsupported):
+                        idx+=1
+                        continue
                     self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "conditional inside a verbatim block or an unsupported table")
                     if ( end_id := top_state.get("end_line") ):
                         end_ids_unsupported.add(end_id)
