@@ -220,7 +220,14 @@ class Parsed:
                top_starting_state.subtype == StateSubtype.JOINER):
                  raise ValueError(f"Invalid top state passed to parse_line: {top_starting_state}")
         # create the Line object and add it to the lines list
-        clean_text = content.replace("\n","")
+        # NOTE: clean_text is BOTH the parse input for all checks below AND
+        # the line content that reaches the output - the rstrip therefore
+        # strips trailing whitespace from the whole processed document
+        # (including verbatim block content; asciidoctor preserves it there).
+        # In exchange, every "forgot trailing whitespace" parsing issue is
+        # fixed at once: whitespace-only lines are blank, '+  ' is a joiner,
+        # '[.attr]  ' is a block attributes line, etc.
+        clean_text = content.replace("\n","").rstrip()
         line = self.create_line(clean_text)
         self.lines.append(line)
         if self._updating_last_original_id:

@@ -663,7 +663,10 @@ class TestCommentBlocks(unittest.TestCase):
 
 class TestDelimiterTrailingWhitespace(unittest.TestCase):
     """Regression tests: closing delimiters with trailing whitespace were
-       not recognized (exact comparison), so the block never closed"""
+       not recognized (exact comparison), so the block never closed.
+       NOTE: since the global trailing-whitespace normalization in the
+       parser (clean_text rstrip), the spaces are also stripped from the
+       OUTPUT - closers are normalized, not preserved"""
     CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
 
     def test_example_block_closer_with_spaces(self):
@@ -672,7 +675,7 @@ class TestDelimiterTrailingWhitespace(unittest.TestCase):
             config_json=self.CONFIG)
         self.assertEqual(rc, 0, err)
         self.assertEqual(out,
-                         '[role="otherprops:azure"]\n----\nstuff\n----  \nafter\n')
+                         '[role="otherprops:azure"]\n----\nstuff\n----\nafter\n')
 
     def test_open_block_closer_with_spaces(self):
         rc, out, err = run_preprocess(
@@ -680,7 +683,7 @@ class TestDelimiterTrailingWhitespace(unittest.TestCase):
             config_json=self.CONFIG)
         self.assertEqual(rc, 0, err)
         self.assertEqual(out,
-                         '[role="otherprops:azure"]\n--\nopen block content\n--  \nafter\n')
+                         '[role="otherprops:azure"]\n--\nopen block content\n--\nafter\n')
 
     def test_table_closer_with_spaces(self):
         rc, out, err = run_preprocess(
@@ -691,7 +694,7 @@ class TestDelimiterTrailingWhitespace(unittest.TestCase):
         self.assertEqual(out,
                          "[cols=2]\n|===\n"
                          "|[.otherprops:azure]#{empty}#  a | b\n"
-                         "|[.otherprops:azure]#{empty}#  c | d\n|===  \n")
+                         "|[.otherprops:azure]#{empty}#  c | d\n|===\n")
 
     def test_mid_row_cut_after_trailing_separator_unsupported_by_design(self):
         # PINNED DESIGN DECISION, do not "fix": in asciidoctor every
@@ -1152,6 +1155,67 @@ class TestCommentBeforeEndifInListItem(unittest.TestCase):
                          "para before\n\n"
                          '[role="otherprops:azure"]\n* item one\n'
                          ":x: y\n\npara after\n")
+
+
+class TestTrailingWhitespaceNormalization(unittest.TestCase):
+    """The parser rstrips every line (clean_text), fixing the whole class
+       of 'forgot trailing whitespace' parsing bugs at once. Verified
+       against asciidoctor: whitespace-only lines are blank, '+  ' is a
+       valid joiner, '[.attr]  ' is a block attributes line."""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_whitespace_only_line_is_blank(self):
+        # F1 regression: a spaces-only line did not terminate the
+        # paragraph, so the conditional wrapped '* item' as inline text
+        rc, out, err = run_preprocess(
+            input_text="para\n   \nifdef::azure[]\n* item\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "para\n\n[role=\"otherprops:azure\"]\n* item\n")
+
+    def test_whitespace_only_line_ends_paragraph_in_partial(self):
+        # the reviewer's F1 repro A: a span must not cross what asciidoctor
+        # renders as two paragraphs
+        rc, out, err = run_preprocess(
+            input_text=("para text\nifdef::azure[]\nconditioned\n   \n"
+                        "also conditioned\nendif::[]\nmore\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        # spans a paragraph boundary -> unsupported, left unchanged
+        self.assertIn("starts mid-paragraph/list item and includes several items", err)
+
+    def test_joiner_with_trailing_spaces_recognized(self):
+        # '+  ' is a valid joiner in asciidoctor (verified: same <li>
+        # structure as '+'); a conditional ENDING on it is therefore a
+        # conditional ending on a joiner - unsupported, left unchanged
+        # (previously the joiner was destroyed and a stray '#' appeared).
+        # The joiner line itself is normalized to '+' in the output.
+        rc, out, err = run_preprocess(
+            input_text="* item\nifdef::azure[]\ntext\n+   \nendif::[]\njoined para\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out,
+                         "* item\nifdef::azure[]\ntext\n+\nendif::[]\njoined para\n")
+
+    def test_block_attributes_with_trailing_spaces(self):
+        # '[.attr]  ' is a block attributes line; the role merges into it
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n[.attr]  \npara\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[.attr,role="otherprops:azure"]\npara\n')
+
+    def test_verbatim_trailing_whitespace_stripped(self):
+        # PINNED CAVEAT of the global normalization: trailing whitespace is
+        # stripped from ALL output lines, including verbatim block content,
+        # where asciidoctor preserves it. Internal whitespace is kept.
+        rc, out, err = run_preprocess(
+            input_text="----\ncode with trailing:   \nx   y\n----\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "----\ncode with trailing:\nx   y\n----\n")
 
 
 class TestCliSelection(unittest.TestCase):
