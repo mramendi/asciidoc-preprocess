@@ -177,10 +177,17 @@ class ConditionalsMap:
 
             # at this point the line at idx is a conditional
 
-            # if the conditional is inside a verbatim delimited block, it is unsupported
+            # if the conditional is inside a verbatim delimited block or an
+            # unsupported (non-PSV) table, it is unsupported
+            # NOTE: both subtypes must be checked - the parser treats them as
+            # one opaque category (see the verbatim-continuation check in
+            # lineparser), but this check originally tested VERBATIM only,
+            # so conditionals inside CSV/TSV tables were not rejected here
+            # and their markers were silently stripped downstream
             delim_state = start_line.state_stack.top_by_type(StateType.DELIMITED_BLOCK)
             if delim_state:
-                if delim_state.subtype == StateSubtype.VERBATIM:
+                if delim_state.subtype in [StateSubtype.VERBATIM,
+                                           StateSubtype.TABLE_UNSUPPORTED]:
                     self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "conditional inside a verbatim block or an unsupported table")
                     if ( end_id := top_state.get("end_line") ):
                         end_ids_unsupported.add(end_id)

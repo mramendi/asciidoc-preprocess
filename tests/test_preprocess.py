@@ -955,16 +955,18 @@ class TestRejectionPaths(unittest.TestCase):
         self.assertIn("outer conditional left unchanged", err)
         self.assertEqual(out, input_text)
 
-    @unittest.expectedFailure
     def test_conditional_inside_csv_table_left_unchanged(self):
-        # KNOWN BUG (found during the test survey, not yet fixed):
-        # the verbatim/unsupported-table rejection checks for subtype
-        # VERBATIM, but unsupported (e.g. CSV) tables carry subtype
-        # TABLE_UNSUPPORTED - so a conditional inside a CSV table is not
-        # rejected; its markers are silently removed and the content is
-        # left unconditioned. Expected behavior: reported and left
-        # unchanged.
+        # the verbatim/unsupported-table rejection must cover TABLE_UNSUPPORTED
+        # as well as VERBATIM (the parser treats both as opaque) - previously
+        # only VERBATIM was checked and the markers were silently stripped
         input_text = ",===\na,b\nifdef::azure[]\nc,d\nendif::[]\n,===\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("verbatim block or an unsupported table", err)
+        self.assertEqual(out, input_text)
+
+    def test_conditional_inside_tsv_table_left_unchanged(self):
+        input_text = ":===\na\tb\nifdef::azure[]\nc\td\nendif::[]\n:===\n"
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
         self.assertEqual(rc, 0)
         self.assertIn("verbatim block or an unsupported table", err)
