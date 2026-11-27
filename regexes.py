@@ -77,43 +77,8 @@ TABLE_DELIM = re.compile(r'''
 
 # IMPORTANT: the open block delimiter `--` also exists, to be detected by trivial comparison
 
-# Delimiter detector helper
-def is_delimiter(content: str) -> Optional[str]:
-    """
-    Check if content is a non-table delimiter.
-    Returns the delimiter string if it is, None otherwise.
-    Does NOT return table delimiters - use is_table_delimiter() for those.
-    """
-    stripped = content.rstrip()
-
-    # Check for open block delimiter (exactly "--")
-    if stripped == "--":
-        return stripped
-
-    # Check for four-or-more delimiter (but NOT table delimiters)
-    if FOUR_MORE_DELIM.match(stripped):
-        return stripped
-    
-    # Check for a table delimiter
-
-    if (result := is_table_delimiter(content)):
-        return result
-
-    return None
-
-def is_table_delimiter(content: str) -> Optional[str]:
-    """
-    Check if content is a table delimiter.
-    Returns the delimiter string if it is, None otherwise.
-    Matches: |=== (PSV), ,=== (CSV), !==== (DSV), :=== (TSV)
-    Caller can check delimiter[0] to determine format.
-    """
-    stripped = content.rstrip()
-
-    if TABLE_DELIM.match(stripped):
-        return stripped
-
-    return None
+# NOTE: the older is_delimiter()/is_table_delimiter() helpers were removed
+# here - they had no callers left, superseded by get_delimiter_info below
 
 def get_delimiter_info(content: str) -> Optional[DelimiterInfo]:
     """
