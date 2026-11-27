@@ -440,3 +440,15 @@ CELL_SPEC_START_RX = re.compile(
     r'^[ \t]*(?:(\d+(?:\.\d*)?|(?:\d*\.)?\d+)([*+]))?'
     r'([<^>](?:\.[<^>]?)?|(?:[<^>]?\.)?[<^>])?([a-z])?$'
 )
+
+def find_unescaped(text: str, char: str, start: int = 0) -> int:
+    """Find the first occurrence of char in text at or after start that is
+       NOT escaped by a preceding backslash; -1 if there is none.
+       NOTE: this matches the table cell-boundary semantics used by the
+       lineparser (see the cell_boundaries computation there): a double
+       backslash does NOT unescape - any backslash immediately before the
+       character counts as escaping it."""
+    for i in range(start, len(text)):
+        if text[i] == char and not (i > 0 and text[i-1] == "\\"):
+            return i
+    return -1

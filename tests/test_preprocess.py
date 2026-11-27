@@ -556,6 +556,34 @@ class TestTableConditioning(unittest.TestCase):
                          "|[.otherprops:azure]#{empty}#  e | f |\n"
                          "|[.otherprops:azure]#{empty}#  g | h |\n|===\n")
 
+    def test_escaped_separator_in_row(self):
+        # a row starting with content that contains an escaped separator:
+        # the slug must go after the first UNESCAPED separator, not after
+        # the \| inside cell content (previously plain str.find was used)
+        rc, out, err = run_preprocess(
+            input_text=("[cols=2]\n|===\nifdef::azure[]\n| h | i |\n"
+                        "j \\| k | a | b\n| c | d |\nendif::[]\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=2]\n|===\n"
+                         "|[.otherprops:azure]#{empty}#  h | i |\n"
+                         "j \\| k |[.otherprops:azure]#{empty}#  a | b\n"
+                         "|[.otherprops:azure]#{empty}#  c | d |\n|===\n")
+
+    def test_escaped_separator_with_leading_separator(self):
+        # rows with a leading unescaped separator are unaffected
+        rc, out, err = run_preprocess(
+            input_text=("[cols=2]\n|===\nifdef::azure[]\n| h | i |\n"
+                        "| x \\| y | j |\n| k | l |\nendif::[]\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=2]\n|===\n"
+                         "|[.otherprops:azure]#{empty}#  h | i |\n"
+                         "|[.otherprops:azure]#{empty}#  x \\| y | j |\n"
+                         "|[.otherprops:azure]#{empty}#  k | l |\n|===\n")
+
 
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"

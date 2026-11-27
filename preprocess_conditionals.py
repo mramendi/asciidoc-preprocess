@@ -12,6 +12,7 @@ from condmap import ConditionalsMap, ConditionalType
 from typing import List, Dict, Optional
 from condlogger import CondLogger
 from condconfig import ConfigError, load_from_args, RolePair, ConditionalsConfig
+import regexes
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,9 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                 if ((current_line.state_stack.top().type,current_line.state_stack.top().subtype) ==
                              (StateType.IN_TABLE,StateSubtype.ROW_BOUNDARY)):
 
-                    pos_separator = current_line.content.find(separator)
+                    # the first separator must be UNESCAPED - a plain find
+                    # would inject the slug after a \| inside cell content
+                    pos_separator = regexes.find_unescaped(current_line.content, separator)
                     logger.debug(f"      Found ROW_BOUNDARY at line {current_line.id}, separator pos: {pos_separator}")
                     content_upto_separator = current_line.content[:pos_separator+1]
                     content_after_separator = current_line.content[pos_separator+1:]
