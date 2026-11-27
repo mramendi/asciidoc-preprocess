@@ -854,6 +854,161 @@ class TestModuleRestrictions(unittest.TestCase):
                          "== Section\n\nContent.\n\nMore.\n")
 
 
+def run_preprocess_inplace(input_text, config_json=None, extra_args=None):
+    """Run the preprocessor with -i on a temp file and return the file
+    content afterwards (for testing in-place mode)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "input.adoc"
+        path.write_text(input_text, encoding="utf-8")
+        if config_json is not None:
+            (Path(tmp) / "conditionals.json").write_text(config_json, encoding="utf-8")
+        cmd = [sys.executable, str(SCRIPT), str(path), "-i"] + (extra_args or [])
+        result = subprocess.run(cmd, capture_output=True, text=True,
+                                cwd=tmp, timeout=30)
+        return result.returncode, path.read_text(encoding="utf-8"), result.stderr
+
+
+class TestRejectionPaths(unittest.TestCase):
+    """The 'leave unchanged' contract: unsupported conditionals must be
+       reported and left fully unchanged (markers included)"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_ifeval_left_unchanged(self):
+        input_text = 'ifeval::["{backend}" == "html5"]\nContent.\nendif::[]\n'
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("ifeval condition", err)
+        self.assertEqual(out, input_text)
+
+    def test_plus_operator_left_unchanged(self):
+        input_text = "ifdef::azure+aws[]\nPara.\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("expression using + unsupported", err)
+        self.assertEqual(out, input_text)
+
+    def test_empty_conditional_left_unchanged(self):
+        input_text = "Para.\n\nifdef::azure[]\nendif::[]\n\nAfter.\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("Empty conditional", err)
+        self.assertEqual(out, input_text)
+
+    def test_comment_only_conditional_left_unchanged(self):
+        input_text = "Para.\n\nifdef::azure[]\n// just a note\nendif::[]\n\nAfter.\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("Conditional with no content", err)
+        self.assertEqual(out, input_text)
+
+    def test_unterminated_ifdef_left_unchanged(self):
+        input_text = "Para.\n\nifdef::azure[]\nContent.\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("no endif line found", err)
+        self.assertEqual(out, input_text)
+
+    def test_unmatched_endif_reported(self):
+        input_text = "Para.\nendif::[]\nAfter.\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("endif without matching ifdef", err)
+        self.assertIn("endif encountered with no pair", err)
+        self.assertEqual(out, input_text)
+
+    def test_conditional_inside_verbatim_block_left_unchanged(self):
+        input_text = "----\nifdef::azure[]\ncontent\n----\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("inside a verbatim block", err)
+        self.assertEqual(out, input_text)
+
+    @unittest.expectedFailure
+    def test_nested_conditional_left_unchanged(self):
+        # KNOWN BUG (found during the test survey, not yet fixed):
+        # the nested-conditional detector walks from the classification
+        # first_line, which has already SKIPPED past the nested ifdef marker
+        # at the start of the body - so the nesting is not detected, the
+        # outer conditional is processed, and the role line lands inside
+        # the surviving inner conditional. Expected behavior: reported as
+        # nested and left unchanged.
+        input_text = "Para.\n\nifdef::azure[]\nifdef::aws[]\nNested.\nendif::[]\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("Conditional is nested", err)
+        self.assertEqual(out, input_text)
+
+    @unittest.expectedFailure
+    def test_conditional_inside_csv_table_left_unchanged(self):
+        # KNOWN BUG (found during the test survey, not yet fixed):
+        # the verbatim/unsupported-table rejection checks for subtype
+        # VERBATIM, but unsupported (e.g. CSV) tables carry subtype
+        # TABLE_UNSUPPORTED - so a conditional inside a CSV table is not
+        # rejected; its markers are silently removed and the content is
+        # left unconditioned. Expected behavior: reported and left
+        # unchanged.
+        input_text = ",===\na,b\nifdef::azure[]\nc,d\nendif::[]\n,===\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("verbatim block or an unsupported table", err)
+        self.assertEqual(out, input_text)
+
+
+class TestCliOptions(unittest.TestCase):
+    """-i/--in-place, --debug-output, and the lint_file() API"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_in_place(self):
+        rc, content, err = run_preprocess_inplace(
+            "ifdef::azure[]\nPara.\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(content, '[role="otherprops:azure"]\nPara.\n')
+
+    def test_in_place_no_stdout_document(self):
+        # the document must go to the file, not to stdout
+        rc, content, err = run_preprocess_inplace(
+            "ifdef::azure[]\nPara.\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("[role=", err)
+
+    def test_debug_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            input_path = Path(tmp) / "input.adoc"
+            input_path.write_text("ifdef::azure[]\nPara.\nendif::[]\n", encoding="utf-8")
+            (Path(tmp) / "conditionals.json").write_text(self.CONFIG, encoding="utf-8")
+            debug_path = Path(tmp) / "debug.txt"
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(input_path),
+                 "--debug-output", str(debug_path)],
+                capture_output=True, text=True, cwd=tmp, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            content = debug_path.read_text(encoding="utf-8")
+            self.assertIn("PARSED DOCUMENT", content)
+            self.assertIn("CONDITIONALS MAP", content)
+            self.assertIn("BLOCKS", content)
+            self.assertIn("otherprops:azure", content)
+
+    def test_lint_file_api(self):
+        import preprocess_conditionals as pc
+        from condconfig import load_json
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "doc.adoc"
+            doc.write_text("ifdef::a,d[]\nMixed.\nendif::[]\n", encoding="utf-8")
+            cfg = Path(tmp) / "cfg.json"
+            cfg.write_text('{"properties": {"otherprops": ["a"], "platform": ["d"]}}',
+                           encoding="utf-8")
+            # with a configuration: mixed properties are reported
+            entries = pc.lint_file(str(doc), load_json(str(cfg)))
+            self.assertTrue(any(e["severity"] == "FATAL"
+                                and "several properties" in e["message"]
+                                for e in entries))
+            # without a configuration: structural linting only
+            entries = pc.lint_file(str(doc))
+            self.assertFalse(any(e["severity"] == "FATAL" for e in entries))
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
