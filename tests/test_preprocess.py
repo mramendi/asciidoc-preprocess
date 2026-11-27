@@ -748,6 +748,112 @@ class TestPrefixBeforeConditional(unittest.TestCase):
         self.assertIn("no content except blank lines", err)
 
 
+class TestModuleRestrictions(unittest.TestCase):
+    """Module structure restrictions (Red Hat modular docs): conditionals
+       must not cut module titles, short descriptions, fixed procedure
+       headers, or partial/misplaced sections. All behaviors were verified
+       live before pinning; rejected conditionals are left fully unchanged."""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_module_title_rejected(self):
+        input_text = "ifdef::azure[]\n= Module title\n\nContent.\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("conditional includes the module title", err)
+        self.assertEqual(out, input_text)
+
+    def test_short_description_rejected(self):
+        input_text = ("= Title\n\nifdef::azure[]\n[role=\"_abstract\"]\n"
+                      "Short description.\nendif::[]\n\nBody.\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("conditional includes a short description", err)
+        self.assertEqual(out, input_text)
+
+    def test_fixed_procedure_header_rejected(self):
+        input_text = (":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
+                      "Intro.\n\nifdef::azure[]\n.Prerequisites\n* item one\nendif::[]\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("fixed procedure header: .Prerequisites", err)
+        self.assertEqual(out, input_text)
+
+    def test_procedure_header_restriction_is_module_specific(self):
+        # outside a PROCEDURE module, conditioning a block titled
+        # .Prerequisites is perfectly fine
+        rc, out, err = run_preprocess(
+            input_text="Intro.\n\nifdef::azure[]\n.Prerequisites\n* item one\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "Intro.\n\n[role=\"otherprops:azure\"]\n"
+                         ".Prerequisites\n* item one\n")
+
+    def test_partial_section_rejected(self):
+        # endif in the middle of a section: the section continues past it
+        input_text = ("Intro.\n\nifdef::azure[]\n== Section\n\nContent.\nendif::[]\n\n"
+                      "More.\n\nOutro.\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("section is not fully inside the conditional", err)
+        self.assertEqual(out, input_text)
+
+    def test_paragraph_after_endif_still_inside_section(self):
+        # PINNED SEMANTICS: a section ends only at the next section header
+        # or at the last content line of the document - a paragraph after
+        # the endif does NOT close the section, so this conditional is
+        # invalid even though it looks like it ends on a paragraph boundary
+        input_text = ("Intro.\n\nifdef::azure[]\n== Section\n\nContent.\n\nMore.\n"
+                      "endif::[]\n\nOutro.\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("section is not fully inside the conditional", err)
+        self.assertEqual(out, input_text)
+
+    def test_nonleading_section_header_rejected(self):
+        # a conditional that starts mid-section and later includes a
+        # section header is not a valid section boundary
+        input_text = ("== Section\n\nBefore.\n\nifdef::azure[]\nMiddle.\n\n"
+                      "== Sub section\n\nAfter.\nendif::[]\n\nTail.\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("does not start with a section header", err)
+        self.assertEqual(out, input_text)
+
+    def test_higher_level_header_rejected(self):
+        # a conditional starting at == may not contain a = (higher level)
+        input_text = ("Intro.\n\nifdef::azure[]\n== Section\n\nContent.\n\n"
+                      "= Higher chapter\n\nMore.\nendif::[]\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("section header of a higher level", err)
+        self.assertEqual(out, input_text)
+
+    def test_whole_sections_ending_at_following_header(self):
+        # two complete sections inside one conditional: each gets its own
+        # role line (the BLOCKS walk jumps over each section)
+        rc, out, err = run_preprocess(
+            input_text=("Intro.\n\nifdef::azure[]\n== Section A\n\nContent.\n\n"
+                        "== Section B\n\nMore.\nendif::[]\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "Intro.\n\n"
+                         "[role=\"otherprops:azure\"]\n== Section A\n\nContent.\n\n"
+                         "[role=\"otherprops:azure\"]\n== Section B\n\nMore.\n")
+
+    def test_whole_section_to_document_end(self):
+        # the document's last section, closed by the parser's post-pass at
+        # the last content line, is fully conditionable
+        rc, out, err = run_preprocess(
+            input_text="Intro.\n\nifdef::azure[]\n== Section\n\nContent.\n\nMore.\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "Intro.\n\n[role=\"otherprops:azure\"]\n"
+                         "== Section\n\nContent.\n\nMore.\n")
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
