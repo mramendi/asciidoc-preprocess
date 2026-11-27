@@ -6,7 +6,7 @@ Preprocess AsciiDoc files to handle conditional directives.
 import sys
 import logging
 import argparse
-from lineparser import Parsed
+from lineparser import Parsed, DocumentTooLargeError
 from line_types import Line, State, StateType, StateSubtype, StateStack
 from condmap import ConditionalsMap, ConditionalType
 from typing import List, Dict, Optional
@@ -477,7 +477,11 @@ def main():
         sys.exit(1)
 
     # Parse the document
-    parsed = Parsed(lines,cond_logger)
+    try:
+        parsed = Parsed(lines,cond_logger)
+    except DocumentTooLargeError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # Create conditionals map
     try:

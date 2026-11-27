@@ -5,3 +5,4 @@ rx.rb
 *.adoc
 *.pretty
 !tests/fixtures/legacy/*.adoc
+.claude/worktrees/

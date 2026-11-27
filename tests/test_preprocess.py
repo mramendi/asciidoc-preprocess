@@ -1070,6 +1070,47 @@ class TestParserEdgeWarnings(unittest.TestCase):
         self.assertIn("DISCOURAGED:2:Section title inside delimited block", out)
 
 
+class TestDocumentSizeLimit(unittest.TestCase):
+    """Documents at or beyond Parsed.ADDED_LINE_START (500000 lines) are
+       rejected up front; below it, the line-id jump makes the "did not
+       jump" BUG entry unreachable"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_too_large_document_rejected(self):
+        # fails BEFORE parsing (fast even at this size)
+        with tempfile.TemporaryDirectory() as tmp:
+            input_path = Path(tmp) / "big.adoc"
+            input_path.write_text("filler\n" * 500001, encoding="utf-8")
+            (Path(tmp) / "conditionals.json").write_text(self.CONFIG, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(input_path)],
+                capture_output=True, text=True, cwd=tmp, timeout=60)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not designed for documents of 500000 lines or more",
+                          result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_boundary_with_small_threshold(self):
+        # exercise the boundary logic without a 500k-line fixture:
+        # with the base patched to 50, 50 lines must be rejected and
+        # 49 accepted with no BUG entry (the jump is a no-op there)
+        from lineparser import Parsed, DocumentTooLargeError
+        from condlogger import CondLogger
+        original = Parsed.ADDED_LINE_START
+        Parsed.ADDED_LINE_START = 50
+        try:
+            with self.assertRaises(DocumentTooLargeError):
+                Parsed(["filler\n"] * 50, CondLogger("t", False))
+            cond_logger = CondLogger("t", False)
+            parsed = Parsed(["filler\n"] * 49, cond_logger)
+            self.assertEqual(len(parsed.lines), 49)
+            self.assertEqual(parsed.last_original_id, 49)
+            self.assertEqual(parsed._next_line_id, 50) # jumped to the base
+            self.assertEqual(cond_logger.entries, []) # no BUG entry
+        finally:
+            Parsed.ADDED_LINE_START = original
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 

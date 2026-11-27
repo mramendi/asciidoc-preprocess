@@ -10,6 +10,11 @@ from condlogger import CondLogger,Severity
 logger = logging.getLogger(__name__)
 
 
+class DocumentTooLargeError(Exception):
+    """Raised when a document exceeds the line count the script is designed
+       for (Parsed.ADDED_LINE_START) - see the check in Parsed.__init__."""
+
+
 class Parsed:
     """The full parsed text of an Asciidoc module"""
 
@@ -17,8 +22,11 @@ class Parsed:
     # be the line number. Then there is a large base for ids of additional lines.
     # IMPORTANT: there is NO guarantee of continuous or sequential line IDs in total
     # however the original lines can be acesed by original IDs - but handle skips gracefully (intercept KeyError)
+    # The base is 500000: documents of that many lines or more are rejected up front
+    # (DocumentTooLargeError), so for every accepted document the id jump below is
+    # possible and the "did not jump" BUG entry is unreachable (a true invariant check)
     _next_line_id = 1 # for reference - this is also repeated in __init__
-    ADDED_LINE_START = 10000
+    ADDED_LINE_START = 500000
     last_original_id = -1
     _updating_last_original_id = True
 
@@ -30,6 +38,10 @@ class Parsed:
 
     def _original_text_processed(self):
         self._updating_last_original_id = False
+        # NOTE: with the up-front document size check in __init__, this branch
+        # is unreachable for accepted documents - a genuine internal invariant
+        # (it used to fire as a spurious BUG entry for any document with
+        # 10000+ lines, before the base was raised and the check added)
         if self._next_line_id > self.ADDED_LINE_START:
             self.cond_logger.log(Severity.BUG,self._next_line_id-1,None,"Maximum line ID too big, did not jump")
         else:
@@ -929,6 +941,15 @@ class Parsed:
         return result_state_stack
 
     def __init__(self, lines: List[str], cond_logger:CondLogger):
+        # fail fast on documents beyond the designed size, before any parsing:
+        # the line-id scheme gives original lines ids 1..N and jumps to a large
+        # base (ADDED_LINE_START) for lines added during processing - a document
+        # at or beyond that base could not take the jump
+        if len(lines) >= self.ADDED_LINE_START:
+            raise DocumentTooLargeError(
+                f"Document has {len(lines)} lines - this script is not designed "
+                f"for documents of {self.ADDED_LINE_START} lines or more")
+
         self.last_original_id = -1
         self._updating_last_original_id = True
         self.is_procedure = False
