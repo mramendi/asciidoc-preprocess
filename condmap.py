@@ -388,8 +388,8 @@ class ConditionalsMap:
                 is_supported = False
                 # check if the first non-blank line is a row boundary with nothing before it
 
-                if ((first_non_blank_line.state_stack.top().subtype == StateSubtype.ROW_BOUNDARY) and 
-                    (first_line_top_state.get("has_content_before") == False)):
+                if ((first_non_blank_line.state_stack.top().subtype == StateSubtype.ROW_BOUNDARY) and
+                    (first_non_blank_line.state_stack.top().get("has_content_before") == False)):
 
                     logger.debug(f"line {start_line.id}: starts at correct row boundary")
 

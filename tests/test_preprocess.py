@@ -538,6 +538,25 @@ class TestEmptyExpression(unittest.TestCase):
         self.assertIn("UNSUPPORTED:1:ifdef/ifndef expression ', ' contains no attribute names", out)
 
 
+class TestTableConditioning(unittest.TestCase):
+    """Regression tests for conditional handling inside PSV tables"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_blank_line_before_first_row(self):
+        # a blank line between the ifdef and the first conditioned row is
+        # legal table content; has_content_before must be read from the
+        # first NON-BLANK line's state, not the (blank) first line's
+        rc, out, err = run_preprocess(
+            input_text=("[cols=2]\n|===\n| a | b |\n| c | d |\n\n"
+                        "ifdef::azure[]\n\n| e | f |\n| g | h |\nendif::[]\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=2]\n|===\n| a | b |\n| c | d |\n\n\n"
+                         "|[.otherprops:azure]#{empty}#  e | f |\n"
+                         "|[.otherprops:azure]#{empty}#  g | h |\n|===\n")
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
