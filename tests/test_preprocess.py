@@ -707,6 +707,47 @@ class TestDelimiterTrailingWhitespace(unittest.TestCase):
         self.assertEqual(out, input_text) # left unchanged
 
 
+class TestPrefixBeforeConditional(unittest.TestCase):
+    """Regression tests: the blank-skip loop before the block-prefix check
+       compared a bound method (missing parentheses) so it never ran, and
+       its body re-queried the same line - fixing one without the other
+       would have hung"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_block_attributes_separated_by_blank(self):
+        # [.attr] / blank / ifdef: the attrs still precede conditioned
+        # content, so the 'immediately before conditional' guard must fire
+        # across the blank line (previously it never did)
+        input_text = "[.attr]\n\nifdef::azure[]\npara\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("Block attributes", err)
+        self.assertEqual(out, input_text) # left unchanged
+
+    def test_block_title_separated_by_blank_before_block(self):
+        input_text = ".Some title\n\nifdef::azure[]\n----\nx\n----\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("cuts .BlockTitle off delimited block", err)
+        self.assertEqual(out, input_text)
+
+    def test_adjacent_prefix_still_detected(self):
+        input_text = "[.attr]\nifdef::azure[]\npara\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("Block attributes", err)
+        self.assertEqual(out, input_text)
+
+    def test_blanks_only_conditional_no_hang(self):
+        # pins termination of the last-non-blank walk (the latent infinite
+        # loop); the earlier failout reports it
+        rc, out, err = run_preprocess(
+            input_text="para\n\nifdef::azure[]\n\n\nendif::[]\n\nafter\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("no content except blank lines", err)
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 

@@ -269,9 +269,15 @@ class ConditionalsMap:
                 continue
 
             # check what is in the PREVIOUS non-blank line
+            # (note the two bugs this fixes: the condition compared the bound
+            #  method object (missing parentheses), so the loop never ran and
+            #  blank lines were not skipped; and the body re-queried
+            #  previous_line(start_line) - the SAME line - so fixing the
+            #  condition alone would have hung; it must walk back from
+            #  prev_line itself)
             prev_line = self.parsed.previous_line(start_line)
-            while prev_line and prev_line.content.strip=="":
-                prev_line = self.parsed.previous_line(start_line)
+            while prev_line and prev_line.content.strip()=="":
+                prev_line = self.parsed.previous_line(prev_line)
             if prev_line: # note it might be None in case the conditional starts on line 1
                 prev_line_top_state = prev_line.state_stack.top()
                 # if it is a block attribute line - no support; 
@@ -358,13 +364,20 @@ class ConditionalsMap:
             # find the last NON-BLANK line - important for evaluating partials
             # TODO: this logic is NOT robust to comments in some places
             last_non_blank_line = last_line
+            blanks_failout = False
             while last_non_blank_line.content.strip() == "":
                 if last_non_blank_line == first_line:
                     self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "Conditional of blanks")
-                    # just skip past the end
-                    idx = self.parsed.index(end_line)+1
-                    continue
+                    # note: a bare continue here would target THIS while loop
+                    # (not the outer scan loop) and never advance the line -
+                    # a latent infinite loop - so break out via a flag
+                    blanks_failout = True
+                    break
                 last_non_blank_line = self.parsed.previous_line(last_non_blank_line)
+            if blanks_failout:
+                # just skip past the end
+                idx = self.parsed.index(end_line)+1
+                continue
 
             # for several cases we want to know the next line after the conditional ends
             # (that is not a conditional or attribute line or comment or blank) 
