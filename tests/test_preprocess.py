@@ -661,6 +661,52 @@ class TestCommentBlocks(unittest.TestCase):
         self.assertEqual(out, '[role="otherprops:azure"]\n///y\n')
 
 
+class TestDelimiterTrailingWhitespace(unittest.TestCase):
+    """Regression tests: closing delimiters with trailing whitespace were
+       not recognized (exact comparison), so the block never closed"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_example_block_closer_with_spaces(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n----\nstuff\n----  \nendif::[]\nafter\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="otherprops:azure"]\n----\nstuff\n----  \nafter\n')
+
+    def test_open_block_closer_with_spaces(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n--\nopen block content\n--  \nendif::[]\nafter\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="otherprops:azure"]\n--\nopen block content\n--  \nafter\n')
+
+    def test_table_closer_with_spaces(self):
+        rc, out, err = run_preprocess(
+            input_text=("[cols=2]\n|===\nifdef::azure[]\n| a | b\n| c | d\n"
+                        "endif::[]\n|===  \n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=2]\n|===\n"
+                         "|[.otherprops:azure]#{empty}#  a | b\n"
+                         "|[.otherprops:azure]#{empty}#  c | d\n|===  \n")
+
+    def test_mid_row_cut_after_trailing_separator_unsupported_by_design(self):
+        # PINNED DESIGN DECISION, do not "fix": in asciidoctor every
+        # separator starts a cell, so in a trailing-separator table
+        # ('| a | b |' style) the NEXT row already begins at the trailing
+        # separator - a conditional starting at that row cuts in mid-row
+        # and is deliberately rejected (both ends must be before the
+        # row-start separator). asciidoctor renders such a table with an
+        # extra partial row, confirming the mid-row cut.
+        input_text = "[cols=2]\n|===\n| a | b |\nifdef::azure[]\n| c | d |\nendif::[]\n|===\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, input_text) # left unchanged
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 

@@ -276,7 +276,13 @@ class Parsed:
 
         # check for closing of the top delimited block (including tables), if available
         if (delimiter := starting_state_stack.top_delimiter()):
-            if clean_text == delimiter:
+            # NOTE: the stored delimiter is rstripped by get_delimiter_info,
+            # and asciidoctor tolerates trailing whitespace on a closing
+            # delimiter just like on an opening one - so compare rstripped
+            # (previously an exact comparison made a closer like '----  '
+            # never close the block, leaving the endif inside a verbatim
+            # context and the conditional unsupported)
+            if clean_text.rstrip() == delimiter:
                 # The state of the line is the end delimiter in that delimited block
                 line.state_stack.copy(starting_state_stack)
                 line.state_stack.pop_until_delimited_block(inclusive = False)
