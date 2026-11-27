@@ -612,7 +612,7 @@ class ConditionalsMap:
             # (valid partials at the start of a list item were handled above)
             if first_line_top_state.type == StateType.PARAGRAPH:
                 if last_line_top_state.type == StateType.PARAGRAPH:
-                    if last_line_top_state.get("start_line") == first_line_top_state.get("start_line"):
+                    if last_line_top_state.get("first_line") == first_line_top_state.get("first_line"):
                         logger.debug(f"  Classified as PARTIAL (paragraph start): lines {start_line.id}-{end_line_id}")
                         self.cond_logger.log(Severity.DISCOURAGED, start_line.id, end_line_id, "conditionalized lines are a part of a paragraph/block")
 

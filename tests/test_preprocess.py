@@ -291,6 +291,56 @@ class TestLintMode(unittest.TestCase):
         self.assertIn("FORMAT:3:conditional directive with trailing content", out)
 
 
+class TestPartialClassification(unittest.TestCase):
+    """Regression tests for the paragraph-start PARTIAL check
+       (start_line vs first_line parameter confusion)"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_multi_paragraph_span_not_partial(self):
+        # a conditional spanning two paragraphs must NOT be classified
+        # PARTIAL: an inline role cannot cross a paragraph boundary
+        input_text = ("ifdef::azure[]\npara one\n\n"
+                      "para two is longer\nendif::[]\nthan it looks\n")
+        rc, out, err = run_preprocess(
+            input_text=input_text,
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        # left unchanged
+        self.assertIn("ifdef::azure[]", out)
+        self.assertNotIn("]#", out)
+        # the diagnostic is reported via the lint channel
+        # (processing-mode stderr reporting is a separate open issue)
+        rc, out, err = run_preprocess(
+            input_text=input_text,
+            config_json=self.CONFIG,
+            extra_args=["--lint"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("ends mid-paragraph", out)
+
+    def test_same_paragraph_start_partial(self):
+        # conditional starting at paragraph start, ending mid-paragraph:
+        # a genuine PARTIAL - must keep working after the fix
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\npart of para\nendif::[]\n"
+                        "continuation of same para\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[.otherprops:azure]#part of para#\n"
+                         "continuation of same para\n")
+
+    def test_mid_paragraph_partial_unchanged(self):
+        # conditional starting mid-paragraph (PARAGRAPH/NORMAL on both
+        # sides) was never affected by the bug - must stay PARTIAL
+        rc, out, err = run_preprocess(
+            input_text=("text before\nifdef::azure[]\nmid text\nendif::[]\n"
+                        "text after\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "text before\n[.otherprops:azure]#mid text#\ntext after\n")
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
