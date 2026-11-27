@@ -923,19 +923,36 @@ class TestRejectionPaths(unittest.TestCase):
         self.assertIn("inside a verbatim block", err)
         self.assertEqual(out, input_text)
 
-    @unittest.expectedFailure
     def test_nested_conditional_left_unchanged(self):
-        # KNOWN BUG (found during the test survey, not yet fixed):
-        # the nested-conditional detector walks from the classification
-        # first_line, which has already SKIPPED past the nested ifdef marker
-        # at the start of the body - so the nesting is not detected, the
-        # outer conditional is processed, and the role line lands inside
-        # the surviving inner conditional. Expected behavior: reported as
-        # nested and left unchanged.
+        # nested conditional at the very start of the body: the detector
+        # walks from the RAW line after the ifdef (not the classification
+        # first content line, which the skip loops advance past it)
         input_text = "Para.\n\nifdef::azure[]\nifdef::aws[]\nNested.\nendif::[]\nendif::[]\n"
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
         self.assertEqual(rc, 0)
         self.assertIn("Conditional is nested", err)
+        self.assertIn("outer conditional left unchanged", err)
+        self.assertEqual(out, input_text)
+
+    def test_nested_conditional_mid_body_left_unchanged(self):
+        # nesting detected after the first content line: also rejected
+        # (previously the outer was processed with only a warning, placing
+        # the role line relative to the surviving inner conditional)
+        input_text = "ifdef::azure[]\nContent.\nifdef::aws[]\nMore.\nendif::[]\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("Conditional is nested", err)
+        self.assertIn("outer conditional left unchanged", err)
+        self.assertEqual(out, input_text)
+
+    def test_nested_single_line_conditional_left_unchanged(self):
+        # a nested single-line conditional has no endif to collect - the
+        # detection must still reject the outer (found flag, empty set)
+        input_text = "Para.\n\nifdef::azure[]\nContent.\nifdef::aws[inline]\nMore.\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertIn("Conditional is nested", err)
+        self.assertIn("outer conditional left unchanged", err)
         self.assertEqual(out, input_text)
 
     @unittest.expectedFailure

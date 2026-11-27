@@ -128,28 +128,35 @@ class ConditionalsMap:
                 f"mixes attributes from several properties ({', '.join(e.properties)}) "
                 f"- this cannot be represented as roles")
 
-    def _warn_about_nested(self, start_line: Line, end_line: Line) -> Set[int]:
-        """go through lines from the start to the end index
-           if any conditional starts on them warn it is nested and so unsupported
-           returns the set of end IDs of unsupported conditionals, just in case"""
+    def _detect_nested(self, start_line: Line, end_line: Line) -> Optional[Set[int]]:
+        """Check the body of the conditional (from the RAW line after its
+           start marker to the line before its end marker) for conditionals
+           nested inside it. For each nested conditional found, logs an
+           UNSUPPORTED entry and collects the end id of its endif (nested
+           single-line conditionals have no endif to collect).
+           Returns None if nothing is nested, otherwise the set of collected
+           end ids (possibly empty when only single-line nesting was found).
+           NOTE: the walk deliberately starts at the raw line after the ifdef,
+           NOT at the classification first content line - the skip loops have
+           already advanced that past nested markers at the start of the
+           body, which is exactly where nesting is most likely."""
         result = set()
-        start_idx = self.parsed.index(start_line)
-        end_idx = self.parsed.index(end_line)
+        found = False
+        start_idx = self.parsed.index(self.parsed.next_line(start_line))
+        end_idx = self.parsed.index(self.parsed.previous_line(end_line))
         if end_idx < start_idx:
-            raise RuntimeError(f"_warn_about_nested called with start_idx {start_idx} > end_idx {end_idx}")
+            raise RuntimeError(f"_detect_nested called with start_idx {start_idx} > end_idx {end_idx}")
         idx = start_idx
         while idx <= end_idx:
             line = self.parsed.lines[idx]
             if (line.state_stack.top().type == StateType.CONDITIONAL and
                 line.state_stack.top().subtype != StateSubtype.END):
+                found = True
                 self.cond_logger.log(Severity.UNSUPPORTED, line.id, None, "Conditional is nested")
                 if line.state_stack.top().subtype != StateSubtype.SINGLE_LINE:
                     result.add(line.state_stack.top().get("end_line"))
-            # TODO cover supported and unsupported sections properly
-            #if line.state_stack.top().type == StateType.SECTION_HEADER:
-            #    logger.warning(f"Section header confitioned at line {line.id} - result is uncertain!")
             idx += 1
-        return result
+        return result if found else None
 
 
     def _make_map(self):
@@ -361,6 +368,25 @@ class ConditionalsMap:
             first_line_top_state = first_line.state_stack.top()
             last_line_top_state = last_line.state_stack.top()
 
+            # nested conditionals are unsupported: if any conditional starts
+            # inside this one's body, leave the outer completely unchanged.
+            # Processing it anyway would place the role line inside the
+            # surviving inner conditional (or worse); the earlier design only
+            # warned and processed regardless, which was never useful.
+            nested_end_ids = self._detect_nested(start_line, end_line)
+            if nested_end_ids is not None:
+                self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, end_line_id,
+                                     "Conditional is nested - outer conditional left unchanged")
+                # keep end_ids_unsupported fully accurate: this conditional's
+                # own end plus the ends of the nested ones. With the jump
+                # below the scan never reaches these endif lines, so the set
+                # is not strictly needed here - but we cannot fully verify
+                # that for every path, and an accurate set is cheap insurance
+                end_ids_unsupported.add(end_line_id)
+                end_ids_unsupported |= nested_end_ids
+                idx = self.parsed.index(end_line)+1
+                continue
+
             # find the last NON-BLANK line - important for evaluating partials
             # TODO: this logic is NOT robust to comments in some places
             last_non_blank_line = last_line
@@ -433,7 +459,6 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    end_ids_unsupported |= self._warn_about_nested(first_line, last_line)
                     idx = self.parsed.index(end_line)+1
                     continue
                 else:
@@ -463,7 +488,6 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    end_ids_unsupported |= self._warn_about_nested(first_line, last_line)
                     idx = self.parsed.index(end_line)+1
                     continue
                  else:
@@ -509,7 +533,6 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    self._warn_about_nested(first_line, last_line)
                     idx = self.parsed.index(end_line)+1
                     continue
                 # we do have a partial start of list item - work out if there are grouped versions
@@ -542,7 +565,6 @@ class ConditionalsMap:
                     first_content_id = first_line.id,
                     last_content_id = last_non_blank_line.id)
                 self.conditionals.append(cond)
-                self._warn_about_nested(first_line, last_line)
                 idx = self.parsed.index(end_line)+1
                 continue
 
@@ -652,7 +674,6 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    end_ids_unsupported |= self._warn_about_nested(first_line, last_line)
                     idx = self.parsed.index(end_line)+1
                     continue
 
@@ -672,7 +693,6 @@ class ConditionalsMap:
                             first_content_id = first_line.id,
                             last_content_id = last_non_blank_line.id)
                         self.conditionals.append(cond)
-                        end_ids_unsupported |= self._warn_about_nested(first_line, last_line)
                         idx = self.parsed.index(end_line)+1
                         continue       
 
