@@ -231,6 +231,16 @@ class Parsed:
                         prev_line.state_stack.top().get("end_line") == -1):
                         # Found the matching start
                         prev_line.state_stack.top()["end_line"] = line.id
+                        # "start_line" is the conditional identity parameter:
+                        # the id of the line where this particular conditional
+                        # (ifdef/ifndef/ifeval) starts. It lives ONLY on the endif
+                        # line's own CONDITIONAL/END state - it is a backlink, not
+                        # the identity of a content structure. Not currently read
+                        # by condmap or processing, but required for a complete
+                        # line state map (every conditional identifiable from its
+                        # end line). NOTE: do not confuse with "first_line"
+                        # (paragraph identity) or the "*_start_line" parameters
+                        # of other state types - see the paragraph creation below.
                         params["start_line"] = prev_line.id
                         break
                 else:
@@ -860,6 +870,17 @@ class Parsed:
 
         # at this point we are in root or a delimited block, or we have just terminated a list
         #  so this line starts a paragraph
+        # "first_line" is the paragraph identity parameter: the id of the first
+        # line of the current paragraph. It is assigned here - the ONLY place a
+        # PARAGRAPH state is created - and propagates to every continuation
+        # line of the paragraph: the NORMAL state pushed for the next line is
+        # a duplicate carrying a copy of these parameters, so every line of
+        # the paragraph reports the same first_line id. Read by condmap to
+        # check that a conditional starts and ends in the same paragraph.
+        # Each state type has its own identity parameter: LIST_ITEM carries
+        # "list_start_line" (whole list) and "item_start_line" (current item),
+        # DELIMITED_BLOCK carries "block_start_line"/"block_end_line", and the
+        # CONDITIONAL/END state carries "start_line" (backlink to the ifdef).
         paragraph_state = State(StateType.PARAGRAPH, StateSubtype.FIRST_LINE, {"first_line": line.id})
         next_line_paragraph_state = paragraph_state.duplicate()
         next_line_paragraph_state.subtype = StateSubtype.NORMAL
