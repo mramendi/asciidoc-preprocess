@@ -1111,6 +1111,49 @@ class TestDocumentSizeLimit(unittest.TestCase):
             Parsed.ADDED_LINE_START = original
 
 
+class TestCommentBeforeEndifInListItem(unittest.TestCase):
+    """Regression tests: a comment or attribute definition immediately
+       before the endif inside a list item used to crash the whole-list
+       walk (the shared next_content_line helper hopped over the endif in
+       one step; the walk then ran to EOF). The walk now steps one line at
+       a time because it terminates on OBSERVING the endif."""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_comment_before_endif_list_ends_inside(self):
+        rc, out, err = run_preprocess(
+            input_text=("para before\n\nifdef::azure[]\n* item one\n"
+                        "text in item\n// comment\nendif::[]\n\npara after\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "para before\n\n"
+                         '[role="otherprops:azure"]\n* item one\n'
+                         "text in item\n// comment\n\npara after\n")
+
+    def test_comment_before_endif_list_continues(self):
+        # list continues past the endif: the item is partially conditioned
+        rc, out, err = run_preprocess(
+            input_text=("para before\n\nifdef::azure[]\n* item one\n"
+                        "text in item\n// comment\nendif::[]\n* item two\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "para before\n\n"
+                         "* [.otherprops:azure]#{empty}# item one\n"
+                         "text in item\n// comment\n* item two\n")
+
+    def test_attribute_definition_before_endif(self):
+        rc, out, err = run_preprocess(
+            input_text=("para before\n\nifdef::azure[]\n* item one\n"
+                        ":x: y\nendif::[]\n\npara after\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "para before\n\n"
+                         '[role="otherprops:azure"]\n* item one\n'
+                         ":x: y\n\npara after\n")
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 

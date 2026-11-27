@@ -248,16 +248,35 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                         walking_line = parsed.next_line(current_line)
                         if not walking_line:
                             raise RuntimeError(f"While processing conditional from line {cond.start_id} we hit EOF - this should not happen")
-                        while walking_line.id != cond.end_id:
-                            if not walking_line:
-                                raise RuntimeError(f"While processing conditional from line {cond.start_id} we hit EOF - this should not happen")
+                        # NOTE: the None check must be part of the loop condition -
+                        # it used to sit INSIDE the loop body after walking_line.id
+                        # had already been dereferenced, so it never fired
+                        #
+                        # HOW THIS LOOP TERMINATES: the exit test (walking_line.id
+                        # != cond.end_id) runs at the TOP of every iteration, on the
+                        # CURRENT line, BEFORE the skip list below is consulted.
+                        # Because every advance below is exactly ONE line, each body
+                        # line - including the endif - becomes walking_line at some
+                        # iteration, so the exit test always gets to observe the
+                        # endif and stop there. The skip list therefore never sees
+                        # the endif (CONDITIONAL being in it is harmless dead weight:
+                        # conditional starts cannot appear in a body that reached
+                        # processing, since nesting is rejected during classification).
+                        #
+                        # This is why the shared next_content_line helper must NOT be
+                        # used here: it hops over ALL consecutive non-text lines in
+                        # one step, so the endif goes from "not yet current" to
+                        # "already passed" without ever being current at an exit
+                        # test - the walk then continued past the endif, and the
+                        # outer walk ran to EOF and crashed.
+                        while walking_line and (walking_line.id != cond.end_id):
                             logger.debug(f"Walking line {walking_line.id}")
                             if walking_line.state_stack.top().type in [StateType.CONDITIONAL,
                                                                        StateType.ATTRIBUTE_DEFINITION,
                                                                        StateType.LINE_COMMENT]:
                                 # skip nontext lines (but NOT blank lines - they
-                                # matter for list termination)
-                                walking_line = parsed.next_content_line(walking_line, skip_blank=False)
+                                # matter for list termination) - ONE LINE AT A TIME
+                                walking_line = parsed.next_line(walking_line)
                                 continue
 
                             if is_in_list(walking_line.state_stack, current_line.id, False):
