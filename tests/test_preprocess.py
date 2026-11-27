@@ -622,6 +622,45 @@ class TestTableConditioning(unittest.TestCase):
                          "|[.otherprops:azure]#{empty}#  c | d |\n|===\n")
 
 
+class TestCommentBlocks(unittest.TestCase):
+    """Regression tests for the line-comment / comment-block delimiter
+       confusion (//// was classified as a line comment, so commented-out
+       conditionals inside //// blocks were processed)"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_four_slash_comment_block_untouched(self):
+        # exactly //// is the comment-block delimiter (asciidoctor drops
+        # the whole block); content inside must never be processed
+        input_text = "////\nifdef::azure[]\nold content\nendif::[]\n////\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, input_text) # left completely unchanged
+
+    def test_five_slash_comment_block_untouched(self):
+        input_text = "/////\nifdef::azure[]\nold content\nendif::[]\n/////\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, input_text)
+
+    def test_line_comments_still_comments(self):
+        # // and //text are line comments - skipped during classification
+        rc, out, err = run_preprocess(
+            input_text="text\nifdef::azure[]\n// note\nmore text\nendif::[]\nafter\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "text\n// note\n[.otherprops:azure]#more text#\nafter\n")
+
+    def test_three_slash_line_is_content(self):
+        # asciidoctor renders ///y as paragraph text, not a comment -
+        # the line must be conditionalizable like any paragraph
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n///y\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, '[role="otherprops:azure"]\n///y\n')
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 

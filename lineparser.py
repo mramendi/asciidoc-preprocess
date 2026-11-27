@@ -298,8 +298,14 @@ class Parsed:
             return starting_state_stack
         
         # process a line comment
-        if clean_text.startswith("//") and (len(clean_text)<=4 or
-                                            clean_text[2:4]!="//"):
+        # a line comment is // followed by a NON-SLASH character or end of line
+        # (verified against asciidoctor 2.0.26: //x is a comment, but /// and
+        #  ///y are paragraph text, and //// alone is a comment block delimiter
+        #  handled by the delimiter check below - the old len<=4 clause used
+        #  to misclassify exactly //// as a line comment, so directives inside
+        #  //// comment blocks were processed)
+        if clean_text.startswith("//") and (len(clean_text)==2 or
+                                            clean_text[2]!="/"):
             line.state_stack.copy(starting_state_stack)
             line.state_stack.push(State(StateType.LINE_COMMENT, StateSubtype.NORMAL))
             return starting_state_stack
