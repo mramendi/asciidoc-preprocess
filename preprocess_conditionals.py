@@ -6,6 +6,7 @@ Preprocess AsciiDoc files to handle conditional directives.
 import sys
 import logging
 import argparse
+import re
 from lineparser import Parsed, DocumentTooLargeError
 from line_types import Line, State, StateType, StateSubtype, StateStack
 from condmap import ConditionalsMap, ConditionalType
@@ -196,11 +197,37 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                 if ((current_line_top_state.type, current_line_top_state.subtype) ==
                     (StateType.BLOCK_PREFIX, StateSubtype.BLOCK_ATTRIBUTES)):
                     logger.debug(f"    Line {current_line.id}: Adding role to existing BLOCK_ATTRIBUTES")
-                    # add role to an existing block attributes line
+                    # merge the role into an existing block attributes line.
+                    # Two shapes need special handling (verified against asciidoctor);
+                    # the plain append is correct for everything else
+                    # ('[.foo]', '[#id]', '[quote, author]' ...)
                     clean_text = current_line.content.rstrip()
                     if not clean_text.endswith("]"):
                         raise RuntimeError(f"Line marked BLOCK_ATTRIBUTES but not ending with ], line {current_line.id}")
-                    current_line.content = clean_text[:-1]+","+attroles(cond.values)+"]" 
+                    new_roles = " ".join(prop+":"+value for prop, value in cond.values)
+                    # fullmatch on the whole line: the pure double-bracket block-id
+                    # shorthand, i.e. a line that is EXACTLY '[[anchor-name]]'.
+                    # Group 1 catches the id. Must be rewritten to '[#id,role=...]'
+                    # because the plain append ('[[id],role=...]') destroys BOTH
+                    # the id and the role in asciidoctor. Combined forms like
+                    # '[[id],.foo]' do not match and fall through to the append
+                    # below (rare, and left unsupported rather than risked).
+                    if (id_match := re.fullmatch(r"\[\[([^\]]+)\]\]", clean_text)):
+                        current_line.content = "[#"+id_match.group(1)+","+attroles(cond.values)+"]"
+                    # search anywhere in the line: an existing long-form role
+                    # attribute, with the value either double-quoted (group 1:
+                    # 'role="foo bar"' - anything but quotes inside) or bare
+                    # (group 2: 'role=foo' - anything up to the next comma or
+                    # closing bracket). The new value must be merged INTO the
+                    # existing one, because a duplicate role= key makes
+                    # asciidoctor keep only the last, dropping the old roles.
+                    elif (role_match := re.search(r"role\s*=\s*(?:\"([^\"]*)\"|([^\],]+))", clean_text)):
+                        existing = role_match.group(1) if role_match.group(1) is not None else role_match.group(2)
+                        current_line.content = (clean_text[:role_match.start()] +
+                                                'role="'+existing+" "+new_roles+'"' +
+                                                clean_text[role_match.end():])
+                    else:
+                        current_line.content = clean_text[:-1]+","+attroles(cond.values)+"]"
                     block_attributes_set = True
                 elif ((current_line_top_state.type, current_line_top_state.subtype) ==
                     (StateType.BLOCK_PREFIX, StateSubtype.BLOCK_TITLE)):

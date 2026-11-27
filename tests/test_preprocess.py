@@ -1270,6 +1270,48 @@ class TestGroupMemberEmptyRoleSet(unittest.TestCase):
                          "* [.otherprops:only]#item one#\nitem two\n+\njoined\n")
 
 
+class TestRoleMergeIntoAttributes(unittest.TestCase):
+    """Regression tests: merging the role into an existing block attributes
+       line blindly appended ',role="..."]', which destroyed anchors
+       ('[[id]]' form) and dropped pre-existing long-form roles (duplicate
+       role= key - asciidoctor keeps only the last)"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_double_bracket_anchor_preserved(self):
+        # '[[anchor-1]]' must be rewritten to '[#anchor-1,role=...]' -
+        # the blind append destroyed BOTH the id and the role (verified:
+        # asciidoctor renders id="anchor-1" and the role for this form)
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n[[anchor-1]]\npara\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, '[#anchor-1,role="otherprops:azure"]\npara\n')
+
+    def test_existing_role_merged_not_dropped(self):
+        # '[role=foo]' must become '[role="foo otherprops:azure"]' - the
+        # blind append created a duplicate role= key and dropped foo
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n[role=foo]\npara\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, '[role="foo otherprops:azure"]\npara\n')
+
+    def test_quoted_role_among_other_attrs_merged(self):
+        rc, out, err = run_preprocess(
+            input_text='ifdef::azure[]\n[cols=2,role="bar"]\npara\nendif::[]\n',
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, '[cols=2,role="bar otherprops:azure"]\npara\n')
+
+    def test_shorthand_role_still_appends(self):
+        # control: '[.foo]' takes the plain append, which is correct
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n[.foo]\npara\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, '[.foo,role="otherprops:azure"]\npara\n')
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
