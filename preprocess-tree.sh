@@ -32,7 +32,10 @@ mkdir -p "$OUTPUT_DIR"
 count=0
 errors=0
 
-find "$INPUT_DIR" -type f -name "*.adoc" | while IFS= read -r input_file; do
+# NOTE: process substitution, NOT a pipe into the while loop - a pipeline
+# runs the loop in a SUBSHELL, so the count/errors increments would be
+# discarded and the summary below would always report zeros
+while IFS= read -r input_file; do
     # Get relative path from INPUT_DIR
     relpath="${input_file#$INPUT_DIR/}"
 
@@ -52,7 +55,7 @@ find "$INPUT_DIR" -type f -name "*.adoc" | while IFS= read -r input_file; do
         errors=$((errors + 1))
         echo "  ERROR: Failed to process $relpath"
     fi
-done
+done < <(find "$INPUT_DIR" -type f -name "*.adoc")
 
 echo ""
 echo "Processing complete: $count files processed successfully, $errors errors"

@@ -1312,6 +1312,30 @@ class TestRoleMergeIntoAttributes(unittest.TestCase):
         self.assertEqual(out, '[.foo,role="otherprops:azure"]\npara\n')
 
 
+class TestTreeScript(unittest.TestCase):
+    """preprocess-tree.sh: the summary counters used to increment inside a
+       pipeline subshell, always reporting '0 files processed successfully'"""
+
+    def test_counters_report_real_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            indir = Path(tmp) / "in"
+            outdir = Path(tmp) / "out"
+            indir.mkdir()
+            (indir / "one.adoc").write_text("ifdef::azure[]\nx\nendif::[]\n")
+            (indir / "two.adoc").write_text("plain\n")
+            (Path(tmp) / "conditionals.json").write_text(
+                '{"properties": {"otherprops": ["azure"]}}')
+            result = subprocess.run(
+                ["bash", str(REPO / "preprocess-tree.sh"), str(indir), str(outdir)],
+                capture_output=True, text=True, cwd=tmp, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Processing complete: 2 files processed successfully, 0 errors",
+                          result.stdout)
+            self.assertTrue((outdir / "one.adoc").exists())
+            self.assertIn('[role="otherprops:azure"]',
+                          (outdir / "one.adoc").read_text())
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
