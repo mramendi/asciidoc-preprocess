@@ -432,7 +432,16 @@ class Parsed:
                         current_column += 1
 
                         # if we reached a row boundary, record it and flip current_column to 1
-                        if (column_count > 1) and (current_column > column_count):
+                        # NOTE: the >= 1 guard excludes only the UNKNOWN count (-1, tables
+                        # without a cols attribute before inference fires) - with the count
+                        # unknown, every increment would exceed it and every cell boundary
+                        # would be recorded as a row boundary. It must NOT exclude 1:
+                        # in a single-column table this wrap check is the ONLY detector of
+                        # row starts from the third row on (current_column==0 covers only
+                        # the table start and the post-inference line). An earlier version
+                        # had "> 1" here, which silently disabled row detection for
+                        # single-column tables.
+                        if (column_count >= 1) and (current_column > column_count):
                             row_boundaries.append(idx)
                             current_column = 1
 

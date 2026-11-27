@@ -584,6 +584,43 @@ class TestTableConditioning(unittest.TestCase):
                          "|[.otherprops:azure]#{empty}#  x \\| y | j |\n"
                          "|[.otherprops:azure]#{empty}#  k | l |\n|===\n")
 
+    def test_single_column_table_explicit_cols(self):
+        # the row-wrap guard used to read "column_count > 1", which disabled
+        # row detection for single-column tables entirely
+        rc, out, err = run_preprocess(
+            input_text=("[cols=1]\n|===\n| a\nifdef::azure[]\n| b\n| c\n"
+                        "endif::[]\n|===\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[cols=1]\n|===\n| a\n"
+                         "|[.otherprops:azure]#{empty}#  b\n"
+                         "|[.otherprops:azure]#{empty}#  c\n|===\n")
+
+    def test_single_column_table_inferred_cols(self):
+        # same for a cols-less single-column table, where the count is
+        # inferred at the second row
+        rc, out, err = run_preprocess(
+            input_text="|===\n| a\nifdef::azure[]\n| b\n| c\nendif::[]\n|===\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "|===\n| a\n"
+                         "|[.otherprops:azure]#{empty}#  b\n"
+                         "|[.otherprops:azure]#{empty}#  c\n|===\n")
+
+    def test_colsless_multicolumn_inference_intact(self):
+        # the >= 1 guard must still exclude the unknown count (-1): the
+        # first lines of a cols-less table must not become all-row-boundaries
+        rc, out, err = run_preprocess(
+            input_text="|===\nifdef::azure[]\n| a | b |\n| c | d |\nendif::[]\n|===\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "|===\n"
+                         "|[.otherprops:azure]#{empty}#  a | b |\n"
+                         "|[.otherprops:azure]#{empty}#  c | d |\n|===\n")
+
 
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
