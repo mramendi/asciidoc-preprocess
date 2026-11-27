@@ -161,8 +161,17 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
 
                     # this is a subsequent group member so it gets its marker removed
                     content_after_marker = first_line.content[len(marker)+1:] # remove marker and space after it
-                    first_line.content = "["+dotroles(cond.values)+"]#"+content_after_marker
-                    last_line.append("#")
+                    if cond.values:
+                        first_line.content = "["+dotroles(cond.values)+"]#"+content_after_marker
+                        last_line.append("#")
+                    else:
+                        # empty role set (ifndef on a single-value property):
+                        # no roles, content left unconditioned - the same rule
+                        # as the standalone guard at the top of the loop, which
+                        # the member loop here used to bypass (emitting '[]#'
+                        # junk and a stray '#' span)
+                        logger.info(f"Group member conditional at line {cond.start_id} resolved to an empty role set - markers removed, content left unconditioned")
+                        first_line.content = content_after_marker
 
                     # Update next_line_id for next iteration
                     next_line = parsed.next_line(parsed.line_by_id(cond.end_id))

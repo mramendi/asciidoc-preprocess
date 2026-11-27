@@ -1251,6 +1251,25 @@ class TestGroupMarkerMismatch(unittest.TestCase):
                          "+\ncommon continuation\n")
 
 
+class TestGroupMemberEmptyRoleSet(unittest.TestCase):
+    """Regression test: the group member loop bypassed the top-of-loop
+       empty-values guard, emitting '[]#' junk and a stray span for a
+       member whose ifndef complement is empty (single-value property)"""
+    CONFIG = '{"properties": {"otherprops": ["only"]}}'
+
+    def test_empty_role_set_member_left_unconditioned(self):
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::only[]\n* item one\nendif::[]\n"
+                        "ifndef::only[]\n* item two\nendif::[]\n"
+                        "+\njoined\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        # member one conditioned, member two bare (unconditioned content),
+        # no '[]#' junk
+        self.assertEqual(out,
+                         "* [.otherprops:only]#item one#\nitem two\n+\njoined\n")
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
