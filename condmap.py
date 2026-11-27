@@ -556,6 +556,14 @@ class ConditionalsMap:
                         break
                     if self.conditionals[cond_idx].type != ConditionalType.SINGLE_LIST_ITEM:
                         break
+                    # group members must share the same list marker: group
+                    # processing rewrites member lines assuming one marker
+                    # (it raises on mismatch), so adjacent differently-marked
+                    # items must not be grouped - they process independently
+                    candidate_marker = self.parsed.line_by_id(
+                        self.conditionals[cond_idx].first_content_id).state_stack.top().get("marker")
+                    if candidate_marker != first_line_top_state.get("marker"):
+                        break
                     group = True
                     self.conditionals[cond_idx].type = ConditionalType.GROUP_START_LIST_ITEM
                 if group:

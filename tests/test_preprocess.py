@@ -1218,6 +1218,39 @@ class TestTrailingWhitespaceNormalization(unittest.TestCase):
         self.assertEqual(out, "----\ncode with trailing:\nx   y\n----\n")
 
 
+class TestGroupMarkerMismatch(unittest.TestCase):
+    """Regression test: the group backward pass checked adjacency and type
+       but not the list marker, so adjacent conditioned items with different
+       markers formed a group - and group processing raised RuntimeError on
+       the marker mismatch"""
+    CONFIG = '{"properties": {"otherprops": ["azure", "aws"]}}'
+
+    def test_different_markers_not_grouped(self):
+        # '* item one' then '** nested item': independent items, no crash
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\n* item one\nendif::[]\n"
+                        "ifdef::aws[]\n** nested item\nendif::[]\nmore text\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "* [.otherprops:azure]#{empty}# item one\n"
+                         "** [.otherprops:aws]#nested item#\nmore text\n")
+
+    def test_same_marker_group_still_forms(self):
+        # control: adjacent same-marker items with shared continuation
+        # still form a group (marker in the first line, shared '+')
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\n* item one\nendif::[]\n"
+                        "ifdef::aws[]\n* item two\nendif::[]\n"
+                        "+\ncommon continuation\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "* [.otherprops:azure]#item one#\n"
+                         "[.otherprops:aws]#item two#\n"
+                         "+\ncommon continuation\n")
+
+
 class TestCliSelection(unittest.TestCase):
     INPUT = "ifdef::azure[]\nPara.\nendif::[]\n"
 
