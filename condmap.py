@@ -376,6 +376,32 @@ class ConditionalsMap:
                 idx = self.parsed.index(end_line)+1
                 continue
 
+            # attribute entries are non-content too: a body of nothing but
+            # attribute entries (plus blanks/comments) is unsupported and left
+            # unchanged. Previously it was classified as BLOCKS, processing
+            # placed no role, and the markers were silently removed, making
+            # the attributes unconditional. This is a separate walk (not an
+            # extra type in the loop above) because first_non_blank_line is
+            # reused by the table-row classification below.
+            # (None guards as in the loops above, in case end_line is never met)
+            content_line = first_non_blank_line
+            while content_line and (content_line.id != end_line.id):
+                content_line_top_state = content_line.state_stack.top()
+                if (content_line.content.strip() != "" and
+                    content_line_top_state.type not in [StateType.CONDITIONAL,
+                                                        StateType.LINE_COMMENT,
+                                                        StateType.ATTRIBUTE_DEFINITION] and
+                    not ((content_line_top_state.type == StateType.DELIMITED_BLOCK) and
+                         (content_line_top_state.get("delimiter")[0] == "/"))):
+                    break
+                content_line = self.parsed.next_line(content_line)
+            if (not content_line) or (content_line.id == end_line.id):
+                self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,
+                                     "Conditional with no content except blank lines, comments and attribute entries")
+                # just skip past the end
+                idx = self.parsed.index(end_line)+1
+                continue
+
 
 
             last_line = self.parsed.previous_line(end_line)

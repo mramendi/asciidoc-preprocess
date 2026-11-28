@@ -1156,6 +1156,39 @@ class TestCommentBeforeEndifInListItem(unittest.TestCase):
                          '[role="otherprops:azure"]\n* item one\n'
                          ":x: y\n\npara after\n")
 
+    def test_attribute_entries_only_left_unchanged(self):
+        # a body of nothing but attribute entries (plus blanks/comments) is
+        # unsupported and left unchanged; it used to be classified as BLOCKS
+        # and silently stripped of its markers, making the attributes
+        # unconditional
+        text = ("ifdef::azure[]\n:product: Azure\nendif::[]\n"
+                "ifdef::aws[]\n:product: AWS\n\n// c\n:other: x\nendif::[]\n"
+                "\nWelcome to {product}.\n")
+        rc, out, err = run_preprocess(input_text=text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, text)
+        msg = "Conditional with no content except blank lines, comments and attribute entries"
+        self.assertIn("UNSUPPORTED:1:"+msg, err)
+        self.assertIn("UNSUPPORTED:4:"+msg, err)
+
+    def test_attribute_entries_only_reported_in_lint(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n:product: Azure\nendif::[]\n",
+            config_json=self.CONFIG, extra_args=["--lint"])
+        self.assertIn("UNSUPPORTED:1:Conditional with no content except blank lines, "
+                      "comments and attribute entries", out)
+
+    def test_attribute_entry_with_content_still_processed(self):
+        # only attribute-ONLY bodies are rejected: with real content the
+        # content gets the role (the attribute entry stays unconditional)
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n:product: Azure\n\nSome para.\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ':product: Azure\n\n[role="otherprops:azure"]\nSome para.\n')
+        self.assertNotIn("UNSUPPORTED", err)
+
 
 class TestTrailingWhitespaceNormalization(unittest.TestCase):
     """The parser rstrips every line (clean_text), fixing the whole class
