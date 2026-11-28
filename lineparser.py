@@ -537,6 +537,16 @@ class Parsed:
             line_params = {}
             if row_boundaries:
                 subtype = StateSubtype.ROW_BOUNDARY
+                # character positions of the separators that START a row (there can be
+                # several per line, and a row can start mid-line) - used by processing to
+                # place one slug per row. -1 for the implicit first cell on the first line
+                # (boundary inserted at 0 with no separator there), so that "insert after
+                # the position" works the same in every case. (set: the colspan loop
+                # can record the same boundary twice)
+                line_params["row_start_positions"] = sorted(set(
+                    -1 if (cell_boundaries[i] == 0 and not clean_text.startswith(separator))
+                    else cell_boundaries[i]
+                    for i in row_boundaries))
                 line_params["has_content_before"] = True
                 if row_boundaries[0] == 0: 
                     # if the first row boundary is the FIRST cell boundary, maybe no content before?

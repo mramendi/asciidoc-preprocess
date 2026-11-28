@@ -122,20 +122,31 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
 
             logger.debug(f"    Separator: '{separator}'")
 
-            # find the row starts and add the slug after the first separator
+            # find the row starts and add one slug after EACH row-start separator
+            # (several rows can be conditioned together, and in the rows after
+            # the first one a row can start mid-line or share a line with
+            # another row - so "after the first separator of the line" is
+            # wrong). The positions were recorded by the parser on this same,
+            # still unmodified, line text; -1 marks an implicit first cell
+            # (slug at the line start). The slugs are inserted right to left
+            # so that the earlier positions stay valid.
             current_line = first_line
             while parsed.compare_positions(current_line, last_line) <= 0:
                 logger.debug(f"    Processing line {current_line.id}: {current_line.state_stack.top().type}/{current_line.state_stack.top().subtype}")
                 if ((current_line.state_stack.top().type,current_line.state_stack.top().subtype) ==
                              (StateType.IN_TABLE,StateSubtype.ROW_BOUNDARY)):
-
-                    # the first separator must be UNESCAPED - a plain find
-                    # would inject the slug after a \| inside cell content
-                    pos_separator = regexes.find_unescaped(current_line.content, separator)
-                    logger.debug(f"      Found ROW_BOUNDARY at line {current_line.id}, separator pos: {pos_separator}")
-                    content_upto_separator = current_line.content[:pos_separator+1]
-                    content_after_separator = current_line.content[pos_separator+1:]
-                    current_line.content = content_upto_separator+"["+dotroles(cond.values)+"]#{empty}# "+content_after_separator
+                    row_start_positions = current_line.state_stack.top().get("row_start_positions")
+                    if not row_start_positions:
+                        raise RuntimeError(f"ROW_BOUNDARY line without row start positions, line {current_line.id}")
+                    logger.debug(f"      Found ROW_BOUNDARY at line {current_line.id}, row start positions: {row_start_positions}")
+                    for pos_separator in reversed(row_start_positions):
+                        content_upto_separator = current_line.content[:pos_separator+1]
+                        content_after_separator = current_line.content[pos_separator+1:]
+                        current_line.content = content_upto_separator+"["+dotroles(cond.values)+"]#{empty}# "+content_after_separator
+                    # a row started by a trailing separator gets its slug at the
+                    # end of the line - drop the slug's trailing space there
+                    # (output carries no trailing whitespace)
+                    current_line.content = current_line.content.rstrip()
                     logger.debug(f"      Modified to: {current_line.content}")
                 current_line=parsed.next_line(current_line)
 

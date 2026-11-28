@@ -674,10 +674,14 @@ class TestTableConditioning(unittest.TestCase):
                         "ifdef::azure[]\n\n| e | f |\n| g | h |\nendif::[]\n|===\n"),
             config_json=self.CONFIG)
         self.assertEqual(rc, 0, err)
+        # one slug per ROW START (verified against asciidoctor): the
+        # trailing '|' of '| e | f |' starts row (,g), and 'h' starts the
+        # next row. (This expectation used to put one slug at the first
+        # separator of each line - 'g', a second cell - pinning the bug.)
         self.assertEqual(out,
                          "[cols=2]\n|===\n| a | b |\n| c | d |\n\n\n"
-                         "|[.otherprops:azure]#{empty}#  e | f |\n"
-                         "|[.otherprops:azure]#{empty}#  g | h |\n|===\n")
+                         "|[.otherprops:azure]#{empty}#  e | f |[.otherprops:azure]#{empty}#\n"
+                         "| g |[.otherprops:azure]#{empty}#  h |\n|===\n")
 
     # blank lines right after the opening |=== : asciidoctor ignores them
     # (verified: rows are (a,b),(c,d) with or without them, also when the
@@ -724,11 +728,15 @@ class TestTableConditioning(unittest.TestCase):
                         "j \\| k | a | b\n| c | d |\nendif::[]\n|===\n"),
             config_json=self.CONFIG)
         self.assertEqual(rc, 0, err)
+        # rows (verified against asciidoctor): (h,i), (j \| k, a), (b,c),
+        # (d,...) - the trailing '|' of the first line starts the second
+        # row. (This expectation used to put the slugs at 'a' and 'c',
+        # second cells, pinning the one-slug-per-line bug.)
         self.assertEqual(out,
                          "[cols=2]\n|===\n"
-                         "|[.otherprops:azure]#{empty}#  h | i |\n"
-                         "j \\| k |[.otherprops:azure]#{empty}#  a | b\n"
-                         "|[.otherprops:azure]#{empty}#  c | d |\n|===\n")
+                         "|[.otherprops:azure]#{empty}#  h | i |[.otherprops:azure]#{empty}#\n"
+                         "j \\| k | a |[.otherprops:azure]#{empty}#  b\n"
+                         "| c |[.otherprops:azure]#{empty}#  d |\n|===\n")
 
     def test_escaped_separator_with_leading_separator(self):
         # rows with a leading unescaped separator are unaffected
@@ -737,11 +745,54 @@ class TestTableConditioning(unittest.TestCase):
                         "| x \\| y | j |\n| k | l |\nendif::[]\n|===\n"),
             config_json=self.CONFIG)
         self.assertEqual(rc, 0, err)
+        # rows (verified against asciidoctor): (h,i), (,x \| y), (j,),
+        # (k,l), and a partial row opened by the last trailing '|' - each
+        # row start gets exactly one slug. (This expectation used to put
+        # one slug per line, at 'x \| y', a second cell, and none at 'j'.)
         self.assertEqual(out,
                          "[cols=2]\n|===\n"
-                         "|[.otherprops:azure]#{empty}#  h | i |\n"
-                         "|[.otherprops:azure]#{empty}#  x \\| y | j |\n"
-                         "|[.otherprops:azure]#{empty}#  k | l |\n|===\n")
+                         "|[.otherprops:azure]#{empty}#  h | i |[.otherprops:azure]#{empty}#\n"
+                         "| x \\| y |[.otherprops:azure]#{empty}#  j |\n"
+                         "|[.otherprops:azure]#{empty}#  k | l |[.otherprops:azure]#{empty}#\n|===\n")
+
+    # several rows conditioned together: in the rows after the first one, a
+    # row can share a line with another row or start mid-line. The slug
+    # used to go after the first separator of each row-boundary line only.
+
+    def test_two_rows_on_one_line(self):
+        rc, out, err = run_preprocess(
+            input_text=('[cols="2"]\n|===\n|x |y\nifdef::azure[]\n|a |b |c |d\n'
+                        'endif::[]\n|===\n'),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[cols="2"]\n|===\n|x |y\n'
+                         '|[.otherprops:azure]#{empty}# a |b |[.otherprops:azure]#{empty}# c |d\n'
+                         '|===\n')
+
+    def test_row_starting_mid_line(self):
+        # rows (a,b), (c,d): the slug for (c,d) goes at 'c', and 'b' (the
+        # first separator of its line) gets none
+        rc, out, err = run_preprocess(
+            input_text=('[cols="2"]\n|===\n|x |y\nifdef::azure[]\n|a\n|b |c |d\n'
+                        'endif::[]\n|===\n'),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[cols="2"]\n|===\n|x |y\n'
+                         '|[.otherprops:azure]#{empty}# a\n'
+                         '|b |[.otherprops:azure]#{empty}# c |d\n|===\n')
+
+    def test_implicit_first_cell_slug_at_line_start(self):
+        # row start position -1: no separator before the first cell
+        rc, out, err = run_preprocess(
+            input_text=('[cols="2"]\n|===\nifdef::azure[]\na |b\nendif::[]\n'
+                        '|c |d\n|===\n'),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[cols="2"]\n|===\n[.otherprops:azure]#{empty}# a |b\n'
+                         '|c |d\n|===\n')
 
     def test_single_column_table_explicit_cols(self):
         # the row-wrap guard used to read "column_count > 1", which disabled
