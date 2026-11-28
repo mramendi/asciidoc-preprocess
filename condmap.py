@@ -6,6 +6,7 @@ from typing import List, Optional, Set
 from enum import Enum, auto
 from dataclasses import dataclass
 import logging
+import re
 import regexes
 from condlogger import CondLogger, Severity
 
@@ -159,6 +160,42 @@ class ConditionalsMap:
         return result if found else None
 
 
+    def _single_line_unsupported_reason(self, content: str, line: Line) -> Optional[str]:
+        """Return why a single-line conditional cannot be wrapped in an
+           inline span (for the log message), or None if it can.
+           NOTE: content is the bracket content as captured by the
+           CONDITIONAL regex, which currently stops at the first ']' -
+           so e.g. block attributes content arrives without its closing
+           bracket and the block attributes check does not match it."""
+        # any table, supported or not (unsupported tables are already
+        # rejected earlier with the verbatim blocks, but check both anyway)
+        if (line.state_stack.top_by_type_and_subtype(StateType.DELIMITED_BLOCK,
+                                                     StateSubtype.TABLE_SUPPORTED) or
+            line.state_stack.top_by_type_and_subtype(StateType.DELIMITED_BLOCK,
+                                                     StateSubtype.TABLE_UNSUPPORTED)):
+            return "inside a table"
+        if regexes.ATTRIBUTE_DEFINITION.match(content):
+            return "contains an attribute entry"
+        if regexes.LIST_ITEM.match(content):
+            return "contains a list item"
+        if regexes.SECTION_HEADER.match(content):
+            return "contains a section header"
+        if regexes.get_delimiter_info(content):
+            return "contains a block delimiter"
+        if content.startswith("//"):
+            return "contains a line comment"
+        if content.strip() == "+":
+            return "contains a list continuation"
+        if re.match(r"\[.*\]\s*$", content):
+            return "contains block attributes"
+        if re.match(r"\.[^\s.]", content):
+            return "contains a block title"
+        # block macros and directives (include::, image:: ...); no closing
+        # bracket required because of the regex truncation noted above
+        if re.match(r"[A-Za-z0-9_-]+::\S*\[", content):
+            return "contains a block macro or directive"
+        return None
+
     def _make_map(self):
         idx = 0
         end_ids_unsupported = set()
@@ -206,6 +243,17 @@ class ConditionalsMap:
             # no endif is involved, so process it before any endif-related logic
             if top_state.subtype == StateSubtype.SINGLE_LINE:
                 logger.debug(f"  Found single-line conditional at line {start_line.id}")
+                # processing wraps the content in an inline span, which
+                # destroys block-level syntax (verified against asciidoctor:
+                # every case below renders as literal text or merges into the
+                # surrounding paragraph/list item); such a conditional is
+                # unsupported and left unchanged
+                if (reason := self._single_line_unsupported_reason(top_state.get("content"),
+                                                                   start_line)):
+                    self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,
+                                         f"Single-line conditional {reason} - left unchanged")
+                    idx+=1
+                    continue
                 self.cond_logger.log(Severity.DISCOURAGED, start_line.id, None, "Single-line conditional")
                 condition_values = self._resolve_values(top_state.get("operator"),
                                                         top_state.get("expression"),

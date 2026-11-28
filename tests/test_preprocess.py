@@ -223,6 +223,71 @@ class TestSingleLineConditionals(unittest.TestCase):
         self.assertIn("inline conditional directive", err)
         self.assertEqual(out, "Text ifdef::azure[inline content] more text.\n")
 
+    def assert_left_unchanged(self, text, reason):
+        rc, out, err = run_preprocess(input_text=text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, text)
+        self.assertIn("UNSUPPORTED", err)
+        self.assertIn("Single-line conditional "+reason+" - left unchanged", err)
+
+    # block-level content: the inline span would destroy the syntax
+    # (verified against asciidoctor: each wrapped form renders as literal
+    # text or merges into the surrounding paragraph/list item), so the
+    # conditional is unsupported and left unchanged
+
+    def test_attribute_entry_left_unchanged(self):
+        self.assert_left_unchanged("ifdef::azure[:product-title: Azure]\n",
+                                   "contains an attribute entry")
+
+    def test_list_item_left_unchanged(self):
+        self.assert_left_unchanged("* one\nifdef::azure[* two]\n",
+                                   "contains a list item")
+
+    def test_section_header_left_unchanged(self):
+        self.assert_left_unchanged("ifdef::azure[== Section]\n",
+                                   "contains a section header")
+
+    def test_delimiter_left_unchanged(self):
+        self.assert_left_unchanged("ifdef::azure[----]\n",
+                                   "contains a block delimiter")
+
+    def test_line_comment_left_unchanged(self):
+        self.assert_left_unchanged("ifdef::azure[// comment]\n",
+                                   "contains a line comment")
+
+    def test_list_continuation_left_unchanged(self):
+        self.assert_left_unchanged("* item\nifdef::azure[+]\npara\n",
+                                   "contains a list continuation")
+
+    def test_block_title_left_unchanged(self):
+        self.assert_left_unchanged("ifdef::azure[.Title]\n",
+                                   "contains a block title")
+
+    def test_block_macro_left_unchanged(self):
+        self.assert_left_unchanged("ifdef::azure[image::a.png[]]\n",
+                                   "contains a block macro or directive")
+
+    def test_in_supported_table_left_unchanged(self):
+        # any table, supported or not (unsupported tables are rejected
+        # earlier, with the verbatim blocks)
+        self.assert_left_unchanged('[cols="2"]\n|===\n|a\nifdef::azure[more text]\n|===\n',
+                                   "inside a table")
+
+    def test_leading_dots_text_still_wrapped(self):
+        # '...' is not a block title: plain text is still wrapped
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[...and so on]\n", config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "[.otherprops:azure]#...and so on#\n")
+        self.assertNotIn("UNSUPPORTED", err)
+
+    def test_block_syntax_reported_in_lint(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[:product-title: Azure]\n",
+            config_json=self.CONFIG, extra_args=["--lint"])
+        self.assertIn("UNSUPPORTED:1:Single-line conditional contains an attribute entry", out)
+        self.assertNotIn("DISCOURAGED", out)
+
 
 class TestTrailingContentWarning(unittest.TestCase):
     CONFIG = '{"properties": {"otherprops": ["azure"]}}'
