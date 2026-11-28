@@ -361,23 +361,63 @@ def parse_block_attributes(line: str) -> dict[str, str]:
 
     return result
 
+# One record of a cols attribute value, ported verbatim from asciidoctor's
+# ColumnSpecRx (rx.rb). In order, every part optional: a repeat count
+# (digits then *), a horizontal alignment (< ^ >, optionally with a . and a
+# vertical one), a width (digits, digits% or ~), and one lowercase style
+# letter. Nothing else is allowed anywhere in the record.
+ColumnSpecRx = re.compile(r'^(?:(\d+)\*)?([<^>](?:\.[<^>]?)?|(?:[<^>]?\.)?[<^>])?(\d+%?|~)?([a-z])?$')
+
+
+def count_colspec_record(record: str) -> int:
+    """Count the columns contributed by one record of a cols attribute value.
+
+    Ported from asciidoctor's parse_colspecs (parser.rb): an empty record is
+    one column, a record matching ColumnSpecRx counts its repeat number (1 if
+    it has none, 0 if the repeat number itself is 0), and any other record
+    counts 0.
+    """
+    if record == "":
+        return 1
+    # the regex is anchored with ^...$, so match() is a full match here;
+    # this mirrors Ruby's ColumnSpecRx.match(record)
+    m = ColumnSpecRx.match(record)
+    if m is None:
+        return 0
+    return int(m.group(1)) if m.group(1) else 1
+
+
 def parse_table_cols_count(cols_attr: str) -> int:
     """Extract column count from the value of a cols attribute for an Asciidoc table.
-       IMPORTANT: assumes the value is not blank, as a blank value is ignored by Asciidoctor
+
+    Ported from asciidoctor's parse_colspecs (parser.rb). Spaces are deleted
+    from the value first (only there; cell specs in the table body are
+    unaffected). A bare integer gives that many equally wide columns - but
+    only without leading zeros, because asciidoctor's deprecated-syntax
+    check is value == str(int(value)), so "007" is a width of 7, one column.
+    Otherwise the value is split on commas if it contains one, else on
+    semicolons, and each record is counted by count_colspec_record. A total
+    of 0 means no valid column spec; it is returned as -1 so the caller
+    infers the count from the first row, as asciidoctor does.
+
+    IMPORTANT: assumes the value is not blank, as a blank value is ignored by Asciidoctor
     """
 
-    if cols_attr.isdigit():
-        return int(cols_attr)
+    cols_attr = cols_attr.replace(" ", "")
 
-    specs = re.split(r'[,;]', cols_attr)
-    count = 0
-    for spec in specs:
-        sp = spec.strip()
-        if (len(sp) > 1) and (sp[-1] == "*") and (sp[:-1].isdigit()):
-            count += int(sp[:-1])
-        else:
-            count+=1
-    return count
+    # deprecated syntax: a single number means that many equally wide columns
+    if cols_attr.isdigit() and cols_attr == str(int(cols_attr)):
+        count = int(cols_attr)
+        return count if count > 0 else -1
+
+    # asciidoctor splits on commas if the value contains one, otherwise on
+    # semicolons; empty records are kept and count as one column each
+    records = cols_attr.split(",") if "," in cols_attr else cols_attr.split(";")
+
+    count = sum(count_colspec_record(record) for record in records)
+    # a total of 0 means no valid column spec - the count is inferred from
+    # the first row, the same as with no cols attribute at all
+    return count if count > 0 else -1
 
 # Regular expressions for parsing table specs
 # Extracted from Asciidoctor using Claude Code

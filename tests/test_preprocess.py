@@ -683,6 +683,33 @@ class TestTableConditioning(unittest.TestCase):
                          "|[.otherprops:azure]#{empty}#  e | f |[.otherprops:azure]#{empty}#\n"
                          "| g |[.otherprops:azure]#{empty}#  h |\n|===\n")
 
+    def test_cols_multiplier_whole_row(self):
+        # cols="2*a" is 2 columns (asciidoctor ColumnSpecRx: repeat 2 with a
+        # style letter; verified by rendering). It used to count 1, making
+        # every cell its own row, so the conditional got one slug per line
+        # instead of one at the row start.
+        rc, out, err = run_preprocess(
+            input_text=('[cols="2*a"]\n|===\n|a\n|b\nifdef::azure[]\n|c\n|d\n'
+                        'endif::[]\n|===\n'),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[cols="2*a"]\n|===\n|a\n|b\n'
+                         '|[.otherprops:azure]#{empty}# c\n|d\n|===\n')
+
+    def test_cols_all_invalid_infers_from_first_row(self):
+        # cols="?" has no valid record, so asciidoctor infers the count from
+        # the first row (verified by rendering: 2 columns). It used to count
+        # 1, which would cut the conditional mid-row and reject it.
+        rc, out, err = run_preprocess(
+            input_text=('[cols="?"]\n|===\n|x |y\nifdef::azure[]\n|a |b\n'
+                        'endif::[]\n|===\n'),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[cols="?"]\n|===\n|x |y\n'
+                         '|[.otherprops:azure]#{empty}# a |b\n|===\n')
+
     # blank lines right after the opening |=== : asciidoctor ignores them
     # (verified: rows are (a,b),(c,d) with or without them, also when the
     # first real line is an implicit cell with no leading separator). They
