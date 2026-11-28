@@ -545,12 +545,6 @@ def main():
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    # In processing mode the collected lint entries would otherwise be
-    # silently discarded - flush them to stderr (without DISCOURAGED,
-    # which describes supported constructs and is lint-mode information)
-    if not args.lint:
-        cond_logger.flush(sys.stderr, include_discouraged=False)
-
     # Write debug output if requested
     if args.debug_output:
         try:
@@ -568,7 +562,16 @@ def main():
         return
 
     # Process conditionals
-    process_conditionals(parsed, cond_map)
+    # In processing mode the collected log entries would otherwise be
+    # silently discarded - flush them to stderr (without DISCOURAGED,
+    # which describes supported constructs and is lint-mode information).
+    # The flush runs AFTER processing, so that entries logged during
+    # processing are included, and in a finally, so that the entries
+    # collected so far are still shown if processing raises.
+    try:
+        process_conditionals(parsed, cond_map)
+    finally:
+        cond_logger.flush(sys.stderr, include_discouraged=False)
 
     # Remove the conditional lines themselves
     remove_conditionals(parsed, cond_map)
