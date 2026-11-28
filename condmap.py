@@ -455,7 +455,20 @@ class ConditionalsMap:
             last_line = self.parsed.previous_line(end_line)
             # note that first_line and last_line CAN be the same, the subsequent logic should be robust to this
             first_line_top_state = first_line.state_stack.top()
-            last_line_top_state = last_line.state_stack.top()
+            # the boundary checks below (single list item, breaking boundary)
+            # must see through trailing line comments and attribute entries:
+            # asciidoctor treats them as transparent, so a paragraph or list
+            # item merges across them (verified against asciidoctor 2.0.26).
+            # Blank lines and comment BLOCKS stop the walk - both genuinely
+            # end a paragraph (also verified) - and their own state is used,
+            # giving a clean boundary. Reading the raw last line instead made
+            # a conditional ending mid-paragraph behind a comment look like a
+            # clean block boundary, and the whole-paragraph role then covered
+            # unconditional lines after the endif.
+            # The walk cannot run off the start: a content line inside the
+            # body (found above) is never transparent and bounds it.
+            last_line_top_state = self.parsed.previous_content_line(
+                last_line, skip_blank=False, skip_comment_blocks=False).state_stack.top()
 
             # nested conditionals are unsupported: if any conditional starts
             # inside this one's body, leave the outer completely unchanged.
@@ -476,21 +489,25 @@ class ConditionalsMap:
                 idx = self.parsed.index(end_line)+1
                 continue
 
-            # find the last NON-BLANK line - important for evaluating partials
-            # TODO: this logic is NOT robust to comments in some places
-            last_non_blank_line = last_line
-            blanks_failout = False
-            while last_non_blank_line.content.strip() == "":
-                if last_non_blank_line == first_line:
-                    self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "Conditional of blanks")
-                    # note: a bare continue here would target THIS while loop
-                    # (not the outer scan loop) and never advance the line -
-                    # a latent infinite loop - so break out via a flag
-                    blanks_failout = True
-                    break
-                last_non_blank_line = self.parsed.previous_line(last_non_blank_line)
-            if blanks_failout:
-                # just skip past the end
+            # find the last non-blank CONTENT line, skipping blank lines, line
+            # comments, attribute entries and comment blocks - important for
+            # evaluating partials, and for placing the closing markup (the
+            # closing '#' of an inline span is appended to this line, so a
+            # trailing comment or attribute entry must not be it).
+            # This used to be a local blanks-only walk (with a "Conditional of
+            # blanks" failout that was already unreachable - a body with no
+            # non-blank line is rejected above), which could land on a trailing
+            # comment or attribute entry; that was the old TODO here.
+            last_non_blank_line = self.parsed.previous_content_line(last_line)
+            if (last_non_blank_line is None or
+                    self.parsed.compare_positions(last_non_blank_line, first_line) < 0 or
+                    self.parsed.compare_positions(last_non_blank_line, end_line) >= 0):
+                # cannot happen: the content line found above is inside the
+                # body and bounds the walk - but a last content line outside
+                # the region would doom the loops below (markup placed on
+                # lines foreign to this conditional), so fail loudly instead
+                self.cond_logger.log(Severity.BUG, start_line.id, None,
+                                     "last content line is not inside the conditional")
                 idx = self.parsed.index(end_line)+1
                 continue
 

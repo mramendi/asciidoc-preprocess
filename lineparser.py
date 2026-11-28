@@ -194,6 +194,36 @@ class Parsed:
             current = self.next_line(current)
         return current
 
+    def previous_content_line(self, line: Optional[Line], skip_blank: bool = True,
+                              skip_comment_blocks: bool = True) -> Optional[Line]:
+        """Walk backward from the given line to the previous CONTENT line: one
+           that is not a conditional marker, line comment, attribute definition
+           or (unless skip_comment_blocks is False) comment block line, and
+           (unless skip_blank is False) not blank. Returns None at the start of
+           the document, or None if the given line itself is None.
+           NOTE: if the given line is already content, it is returned as-is.
+           Comment block lines are recognized by their state: every line of a
+           //// block (opener, contents including blanks, closer) carries
+           DELIMITED_BLOCK on top of its state stack with a /-prefixed
+           delimiter - verified both in code and empirically. With skip_blank
+           and skip_comment_blocks both False, blank lines and comment blocks
+           STOP the walk instead of being skipped, and are returned as-is:
+           unlike line comments and attribute entries, which a paragraph
+           merges across (asciidoctor-verified), a blank line or a comment
+           block genuinely ends a paragraph, so such a line marks a clean
+           block boundary."""
+        current = line
+        while current and (
+                (skip_blank and current.content.strip() == "") or
+                current.state_stack.top().type in [StateType.CONDITIONAL,
+                                                   StateType.LINE_COMMENT,
+                                                   StateType.ATTRIBUTE_DEFINITION] or
+                (skip_comment_blocks and
+                 current.state_stack.top().type == StateType.DELIMITED_BLOCK and
+                 current.state_stack.top().get("delimiter", "")[:1] == "/")):
+            current = self.previous_line(current)
+        return current
+
     def pretty(self) -> str:
         """Return a readable representation of the parsed document for debugging"""
         result = []

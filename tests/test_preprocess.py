@@ -464,6 +464,102 @@ class TestPartialClassification(unittest.TestCase):
         self.assertEqual(out,
                          "text before\n[.otherprops:azure]#mid text#\ntext after\n")
 
+    # the boundary checks read the state of the last CONTENT line, seeing
+    # through trailing line comments and attribute entries (asciidoctor
+    # treats them as transparent: a paragraph merges across them, verified
+    # by rendering). Reading the raw last line classified these as BLOCKS,
+    # and the whole-paragraph role then covered unconditional lines after
+    # the endif.
+
+    def test_trailing_comment_before_endif_partial(self):
+        # same expectation as the no-comment case: a span on the
+        # conditional's text only
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\nPara line 1\n// note\nendif::[]\n"
+                        "para line 2 unconditional\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[.otherprops:azure]#Para line 1#\n"
+                         "// note\n"
+                         "para line 2 unconditional\n")
+
+    def test_trailing_attribute_entry_before_endif_partial(self):
+        # an attribute entry is transparent to paragraphs just like a line
+        # comment (asciidoctor-verified)
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\nPara line 1\n:attr: val\nendif::[]\n"
+                        "para line 2 unconditional\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "[.otherprops:azure]#Para line 1#\n"
+                         ":attr: val\n"
+                         "para line 2 unconditional\n")
+
+    def test_trailing_comment_list_item_partial(self):
+        # list-item flavor: with the comment seen through, this classifies
+        # as PART_START_LIST_ITEM (same as the no-comment case) and the
+        # closing '#' lands on the content line, not on the comment
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\n. Do A\n// note\nendif::[]\n"
+                        "Continued text of the step\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ". [.otherprops:azure]#Do A#\n"
+                         "// note\n"
+                         "Continued text of the step\n")
+
+    # a blank line or a comment BLOCK stops the boundary walk (both
+    # genuinely end a paragraph, asciidoctor-verified), so these stay
+    # clean BLOCKS boundaries with the role line above the block:
+
+    def test_trailing_comment_then_blank_stays_blocks(self):
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\nPara line 1\n// note\n\nendif::[]\n"
+                        "\nPara 2 separate\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="otherprops:azure"]\n'
+                         "Para line 1\n"
+                         "// note\n"
+                         "\n"
+                         "\n"
+                         "Para 2 separate\n")
+
+    def test_trailing_comment_block_stays_blocks(self):
+        # a //// comment block breaks the paragraph (verified: two <p> in
+        # asciidoctor output), so the boundary is clean
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\nPara line 1\n////\nhidden\n////\n"
+                        "endif::[]\nPara 2 separate\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="otherprops:azure"]\n'
+                         "Para line 1\n"
+                         "////\n"
+                         "hidden\n"
+                         "////\n"
+                         "Para 2 separate\n")
+
+    def test_blank_before_endif_stays_blocks(self):
+        # pins that the boundary walk does NOT skip blank lines: a blank
+        # before the endif ends the item's text, so this is a clean BLOCKS
+        # boundary, not a SINGLE_LIST_ITEM/PART_START
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::azure[]\n. Do A\n\nendif::[]\n"
+                        "Continued text of the step\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="otherprops:azure"]\n'
+                         ". Do A\n"
+                         "\n"
+                         "Continued text of the step\n")
+
 
 class TestFirstLineConditional(unittest.TestCase):
     """Regression test: conditional on the very first line of a document
