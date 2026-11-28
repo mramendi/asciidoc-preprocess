@@ -1789,6 +1789,46 @@ class TestRoleMergeIntoAttributes(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(out, '[role="foo otherprops:azure"]\npara\n')
 
+    # the SECTION_HEADER branch of the block walk always inserted its own
+    # role line, ignoring the merge done for an existing attributes line
+    # above the section; the second line's duplicate role= key made
+    # asciidoctor drop the merged roles (verified: section rendered
+    # 'sect1 otherprops:azure' instead of 'sect1 foo otherprops:azure')
+
+    def test_existing_role_above_section_not_duplicated(self):
+        # the merged line alone must apply to the section
+        rc, out, err = run_preprocess(
+            input_text='ifdef::azure[]\n[role="foo"]\n== Section\ntext\nendif::[]\n',
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="foo otherprops:azure"]\n== Section\ntext\n')
+
+    def test_title_above_section_single_role_line(self):
+        # a block title above the section carries the created role line
+        # down to the section (verified: section renders 'sect1 r1' for
+        # '[role=r1] + .Title + == S'), so the section branch must not
+        # add a second one
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]\n.Title\n== Section\ntext\nendif::[]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="otherprops:azure"]\n.Title\n== Section\ntext\n')
+
+    def test_second_section_gets_its_own_role_line(self):
+        # the attributes are consumed by the section they sit above: with
+        # an existing role line above Section A, only the merge applies to
+        # A, and Section B needs a fresh role line of its own
+        rc, out, err = run_preprocess(
+            input_text=('ifdef::azure[]\n[role="foo"]\n== Section A\n\nContent.\n\n'
+                        '== Section B\n\nMore.\nendif::[]\n'),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[role="foo otherprops:azure"]\n== Section A\n\nContent.\n\n'
+                         '[role="otherprops:azure"]\n== Section B\n\nMore.\n')
+
     def test_quoted_role_among_other_attrs_merged(self):
         rc, out, err = run_preprocess(
             input_text='ifdef::azure[]\n[cols=2,role="bar"]\npara\nendif::[]\n',

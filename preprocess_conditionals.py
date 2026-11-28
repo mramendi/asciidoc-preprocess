@@ -429,7 +429,22 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
 
                 elif current_line_top_state.type == StateType.SECTION_HEADER:
                     logger.debug(f"    Line {current_line.id}: SECTION_HEADER - creating block attributes, skipping section")
-                    parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
+                    # an existing block attributes line above the section was
+                    # already merged into (block_attributes_set), or a block
+                    # title above it carries the created line down to the
+                    # section (both asciidoctor-verified): do not add a second
+                    # role line on top - a duplicate role= key makes
+                    # asciidoctor keep only the last one, dropping the merged
+                    # roles ('foo' lost with two lines, verified)
+                    if not block_attributes_set:
+                        parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
+                    # the attributes were consumed by the section - reset for
+                    # the content after the section jump, so that a second
+                    # section later in the same conditional gets its own role
+                    # line (same as the paragraph and delimited block branches;
+                    # only BLOCK_TITLE deliberately keeps the flag, because a
+                    # title carries its attributes down to the block below)
+                    block_attributes_set = False
                     section_end_line_id = current_line_top_state.get("end_line")
                     if not section_end_line_id:
                         logger.warning(f"Section end not found from line {current_line.id}, results can be unpredictable")
