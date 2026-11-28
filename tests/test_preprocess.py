@@ -1636,6 +1636,133 @@ class TestGroupMemberEmptyRoleSet(unittest.TestCase):
                          "* [.otherprops:only]#item one#\nitem two\n+\njoined\n")
 
 
+class TestJointListGroupShapes(unittest.TestCase):
+    """The joint list item group: when it forms, and when it must not.
+
+    A group forms ONLY for this shape: several fully conditionalized steps
+    (single-item conditionals, no joiners inside them), with a + joiner
+    IMMEDIATELY after the last one. All the conditional starts then join
+    into ONE step whose start carries a span per variant, sharing the
+    continuation. The spans are safe here because the step always keeps
+    content: the surviving variant text, or the common continuation.
+
+    In every other shape the conditional steps stay separate steps, each
+    keeping its own marker and getting the list-item slug (marker, span
+    around {empty}, then the text) - the same form used for table rows.
+    A span around the whole item text would leave an EMPTY list item when
+    the condition is false; the slug marks the whole item for filtering.
+    The one exception: a PARTIALLY conditionalized step (unconditional
+    text continues the item after the endif) gets the span form, because
+    the item keeps its unconditional content either way.
+    """
+
+    CONFIG = '{"properties": {"otherprops": ["a", "b", "c", "d"]}}'
+
+    # --- the group shape: + joiner immediately after the conditional starts ---
+
+    def test_two_conditional_starts_join(self):
+        # the base shape: two variant starts of one step, one continuation
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::a[]\n. Start one\nendif::[]\n"
+                        "ifdef::b[]\n. Start two\nendif::[]\n"
+                        "+\nCommon continuation\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ". [.otherprops:a]#Start one#\n"
+                         "[.otherprops:b]#Start two#\n"
+                         "+\n"
+                         "Common continuation\n")
+
+    def test_three_conditional_starts_join(self):
+        # three possible starts of one step: ALL of them join the group
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::a[]\n. Start one\nendif::[]\n"
+                        "ifdef::b[]\n. Start two\nendif::[]\n"
+                        "ifdef::c[]\n. Start three\nendif::[]\n"
+                        "+\nCommon continuation\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ". [.otherprops:a]#Start one#\n"
+                         "[.otherprops:b]#Start two#\n"
+                         "[.otherprops:c]#Start three#\n"
+                         "+\n"
+                         "Common continuation\n")
+
+    def test_four_conditional_starts_join(self):
+        # four possible starts: same rule, the chain does not stop at two
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::a[]\n. Start one\nendif::[]\n"
+                        "ifdef::b[]\n. Start two\nendif::[]\n"
+                        "ifdef::c[]\n. Start three\nendif::[]\n"
+                        "ifdef::d[]\n. Start four\nendif::[]\n"
+                        "+\nCommon continuation\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ". [.otherprops:a]#Start one#\n"
+                         "[.otherprops:b]#Start two#\n"
+                         "[.otherprops:c]#Start three#\n"
+                         "[.otherprops:d]#Start four#\n"
+                         "+\n"
+                         "Common continuation\n")
+
+    # --- no joiner: separate steps, each with the list-item slug ---
+
+    def test_next_step_after_conditional_steps(self):
+        # an unconditional step follows: no joiner, so no group - each
+        # conditional step stays its own step with the item-level slug
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::a[]\n. Do A\nendif::[]\n"
+                        "ifdef::b[]\n. Do B\nendif::[]\n"
+                        "ifdef::c[]\n. Do C\nendif::[]\n"
+                        ". Unconditional step\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ". [.otherprops:a]#{empty}# Do A\n"
+                         ". [.otherprops:b]#{empty}# Do B\n"
+                         ". [.otherprops:c]#{empty}# Do C\n"
+                         ". Unconditional step\n")
+
+    def test_paragraph_after_conditional_steps(self):
+        # a blank line and then a normal paragraph ends the list (verified:
+        # asciidoctor renders the paragraph outside the list) - still no
+        # joiner, still three separate slugged steps
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::a[]\n. Do A\nendif::[]\n"
+                        "ifdef::b[]\n. Do B\nendif::[]\n"
+                        "ifdef::c[]\n. Do C\nendif::[]\n"
+                        "\nNormal paragraph\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ". [.otherprops:a]#{empty}# Do A\n"
+                         ". [.otherprops:b]#{empty}# Do B\n"
+                         ". [.otherprops:c]#{empty}# Do C\n"
+                         "\nNormal paragraph\n")
+
+    def test_unconditional_text_continuing_last_step(self):
+        # a normal line right after the last endif (no blank) continues
+        # that step's text (verified: asciidoctor renders it inside the
+        # same <li>). The last step is therefore only PARTIALLY
+        # conditionalized: two slugs for the complete steps, and a span
+        # with the marker kept for the partial one
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::a[]\n. Do A\nendif::[]\n"
+                        "ifdef::b[]\n. Do B\nendif::[]\n"
+                        "ifdef::c[]\n. Do C\nendif::[]\n"
+                        "More of step C\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ". [.otherprops:a]#{empty}# Do A\n"
+                         ". [.otherprops:b]#{empty}# Do B\n"
+                         ". [.otherprops:c]#Do C#\n"
+                         "More of step C\n")
+
+
 class TestRoleMergeIntoAttributes(unittest.TestCase):
     """Regression tests: merging the role into an existing block attributes
        line blindly appended ',role="..."]', which destroyed anchors

@@ -644,27 +644,46 @@ class ConditionalsMap:
                 # we do have a partial start of list item - work out if there are grouped versions
                 # a group must have strictly no lines in between conditionals
                 # this allows us a backward pass on self.conditionals with strict criteria
+                # A group forms ONLY when a + joiner immediately follows the last
+                # conditional: the shared continuation is what makes the members
+                # one step with variant starts. Plain unconditional text
+                # continuing the item (same item, no joiner) means a partially
+                # conditionalized step: that is a PART_START, and the earlier
+                # conditional steps stay separate steps of their own.
                 group = False
-                # if the conditional is the first line of the document there is
-                # no previous line - and no possible group before it either,
-                # so use a sentinel no conditional end_id can match
-                prev_cond_line = self.parsed.previous_line(start_line)
-                potential_last_line_id = prev_cond_line.id if prev_cond_line else None
-                for cond_idx in range(len(self.conditionals)-1,-1,-1):
-                    if self.conditionals[cond_idx].end_id != potential_last_line_id:
-                        break
-                    if self.conditionals[cond_idx].type != ConditionalType.SINGLE_LIST_ITEM:
-                        break
-                    # group members must share the same list marker: group
-                    # processing rewrites member lines assuming one marker
-                    # (it raises on mismatch), so adjacent differently-marked
-                    # items must not be grouped - they process independently
-                    candidate_marker = self.parsed.line_by_id(
-                        self.conditionals[cond_idx].first_content_id).state_stack.top().get("marker")
-                    if candidate_marker != first_line_top_state.get("marker"):
-                        break
-                    group = True
-                    self.conditionals[cond_idx].type = ConditionalType.GROUP_START_LIST_ITEM
+                if (next_line.state_stack.top().type == StateType.LIST_ITEM and
+                        next_line.state_stack.top().subtype == StateSubtype.JOINER):
+                    # if the conditional is the first line of the document there is
+                    # no previous line - and no possible group before it either,
+                    # so use a sentinel no conditional end_id can match
+                    prev_cond_line = self.parsed.previous_line(start_line)
+                    potential_last_line_id = prev_cond_line.id if prev_cond_line else None
+                    for cond_idx in range(len(self.conditionals)-1,-1,-1):
+                        if self.conditionals[cond_idx].end_id != potential_last_line_id:
+                            break
+                        if self.conditionals[cond_idx].type != ConditionalType.SINGLE_LIST_ITEM:
+                            break
+                        # group members must share the same list marker: group
+                        # processing rewrites member lines assuming one marker
+                        # (it raises on mismatch), so adjacent differently-marked
+                        # items must not be grouped - they process independently
+                        candidate_marker = self.parsed.line_by_id(
+                            self.conditionals[cond_idx].first_content_id).state_stack.top().get("marker")
+                        if candidate_marker != first_line_top_state.get("marker"):
+                            break
+                        group = True
+                        self.conditionals[cond_idx].type = ConditionalType.GROUP_START_LIST_ITEM
+                        # the next earlier member must end just before THIS member
+                        # starts, so move the expected end to the line before the
+                        # promoted member's start. Without this move, every
+                        # candidate was compared against the line before the
+                        # CURRENT conditional's start, so only the immediately
+                        # previous member could ever match - groups stopped at
+                        # two members no matter how many were adjacent.
+                        member_start_line = self.parsed.line_by_id(
+                            self.conditionals[cond_idx].start_id)
+                        prev_member_line = self.parsed.previous_line(member_start_line)
+                        potential_last_line_id = prev_member_line.id if prev_member_line else None
                 if group:
                     type = ConditionalType.GROUP_START_LIST_ITEM
                 else:
