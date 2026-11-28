@@ -9,9 +9,9 @@ import argparse
 import re
 from lineparser import Parsed, DocumentTooLargeError
 from line_types import Line, State, StateType, StateSubtype, StateStack
-from condmap import ConditionalsMap, ConditionalType
+from condmap import ConditionalsMap, ConditionalType, Conditional
 from typing import List, Dict, Optional
-from condlogger import CondLogger
+from condlogger import CondLogger, Severity
 from condconfig import ConfigError, load_from_args, RolePair, ConditionalsConfig
 import regexes
 
@@ -19,11 +19,25 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_ATTRIBUTE = "otherprops"
 
+# Raised whenever role markup is generated. Every role placement in
+# process_conditionals goes through dotroles() or plainroles() (attroles()
+# calls plainroles()), so the processing loop lowers this flag before each
+# conditional and checks it afterwards: a processed conditional that placed
+# no role would silently become unconditional once its markers are removed.
+_role_placed = False
+
 def dotroles(pairs: List[RolePair]) -> str:
+    global _role_placed
+    _role_placed = True
     return ' '.join(["."+prop+":"+value for prop, value in pairs])
 
+def plainroles(pairs: List[RolePair]) -> str:
+    global _role_placed
+    _role_placed = True
+    return ' '.join([prop+":"+value for prop, value in pairs])
+
 def attroles(pairs: List[RolePair]) -> str:
-    return 'role="'+' '.join([prop+":"+value for prop, value in pairs])+'"'
+    return 'role="'+plainroles(pairs)+'"'
 
 
 
@@ -44,10 +58,19 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                     return True
         return False
 
+    def check_role_placed(cond: Conditional):
+        """Log a BUG if no role was placed for this (non-empty role set)
+           conditional since the flag was last lowered (see _role_placed)."""
+        if not _role_placed:
+            cond_map.cond_logger.log(Severity.BUG, cond.start_id, cond.end_id,
+                                     "conditional removed but no role was placed - content became unconditional")
 
+
+    global _role_placed
     idx = 0
     while idx < len(cond_map.conditionals):
         cond = cond_map.conditionals[idx]
+        _role_placed = False
         logger.debug(f"Processing conditional {idx}: {cond.type.name}, lines {cond.start_id}-{cond.end_id}, values: {', '.join(prop+':'+value for prop, value in cond.values)}")
 
         # single-line conditional is its own thing - the line IS the conditional,
@@ -141,6 +164,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                 content_after_marker = first_line.content[len(marker)+1:] # remove marker and space after it
                 first_line.content = marker+" ["+dotroles(cond.values)+"]#"+content_after_marker
                 last_line.append("#")
+                check_role_placed(cond)
 
                 # find the next id after the end line
                 next_line = parsed.next_line(parsed.line_by_id(cond.end_id))
@@ -153,6 +177,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                        cond_map.conditionals[idx].start_id == next_line_id):
 
                     cond = cond_map.conditionals[idx]
+                    _role_placed = False # each group member is its own conditional
                     first_line = parsed.line_by_id(cond.first_content_id)
                     last_line = parsed.line_by_id(cond.last_content_id)
 
@@ -165,6 +190,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                     if cond.values:
                         first_line.content = "["+dotroles(cond.values)+"]#"+content_after_marker
                         last_line.append("#")
+                        check_role_placed(cond)
                     else:
                         # empty role set (ifndef on a single-value property):
                         # no roles, content left unconditioned - the same rule
@@ -204,7 +230,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                     clean_text = current_line.content.rstrip()
                     if not clean_text.endswith("]"):
                         raise RuntimeError(f"Line marked BLOCK_ATTRIBUTES but not ending with ], line {current_line.id}")
-                    new_roles = " ".join(prop+":"+value for prop, value in cond.values)
+                    new_roles = plainroles(cond.values)
                     # fullmatch on the whole line: the pure double-bracket block-id
                     # shorthand, i.e. a line that is EXACTLY '[[anchor-name]]'.
                     # Group 1 catches the id. Must be rewritten to '[#id,role=...]'
@@ -415,6 +441,9 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                 current_line = parsed.next_line(current_line)
             if not current_line:
                 raise RuntimeError(f"While processing block conditional from line {cond.start_id} hit EOF instead of endif")
+        # reached by PARTIAL, TABLE_ROWS, PART_START_LIST_ITEM, BLOCKS and
+        # SINGLE_LIST_ITEM; SINGLE_LINE, empty role sets and groups exit above
+        check_role_placed(cond)
         idx += 1
 
 def remove_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
