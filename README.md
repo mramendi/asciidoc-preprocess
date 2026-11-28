@@ -323,6 +323,7 @@ The following patterns will generate errors and be left unchanged in the output:
 - **Multiple values with + operator**: Expressions like `ifdef::platform1+platform2[]` are not supported (use comma instead: `ifdef::platform1,platform2[]`)
 - **Undefined values**: Conditional attributes not defined in the configuration (unless using `--lint` mode)
 - **Inline (same-line) conditionals**: Directives placed on the same line as text, such as `text ifdef::attr[]more text endif::[]` — these are detected and warned about (`inline conditional directive (not at line start)`), but not processed. Put the directives on their own lines instead. (Asciidoctor does not process these either.)
+- **Directives asciidoctor does not recognize**: A line that starts with a directive but does not end with its closing bracket, such as `ifdef::attr[] some text` (trailing content) or `ifdef::attr[text` (no closing bracket) — warned about (FORMAT) and left unchanged as text, together with any `endif` that it would have paired with. (Asciidoctor shows such a line as plain text.)
 - **Complex partial spans**: Conditionals that span multiple paragraphs but start or end in the middle of a paragraph (unlikely to be added due to edge cases)
 - **ifeval**: The `ifeval` directive is not supported
 

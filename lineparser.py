@@ -238,24 +238,32 @@ class Parsed:
         # (parsed on clean_text, the rstripped line: asciidoctor tolerates
         # trailing whitespace after the closing bracket, and the content
         # runs to a ']' that ends the line - see regexes.parse_conditional)
-        if (conditional_parts := regexes.parse_conditional(clean_text)):
+        conditional_parts = regexes.parse_conditional(clean_text)
+
+        # a line that STARTS with a directive name and '::' but is not a
+        # directive for asciidoctor - trailing content after the closing
+        # bracket, or no closing bracket at all - is NOT processed, matching
+        # asciidoctor (verified by rendering: the line is shown as plain
+        # text, and its endif is reported as unmatched). Warn, then parse it
+        # as an ordinary text line below. (The earlier design processed a
+        # directive with trailing content anyway, removing the trailing text
+        # with the directive line.)
+        if regexes.INLINE_CONDITIONAL.match(clean_text) and (
+                conditional_parts is None or conditional_parts[3].strip()):
+            self.cond_logger.log(Severity.FORMAT, line.id, None,
+                                  "line starts with a conditional directive that asciidoctor does "
+                                  "not recognize (trailing content or no closing bracket) - "
+                                  "left unchanged as text")
+            logger.warning(f"line {line.id} starts with a conditional directive that asciidoctor "
+                           f"does not recognize (trailing content or no closing bracket) - "
+                           f"left unchanged as text")
+            conditional_parts = None
+
+        if conditional_parts:
             # operator: ifdef, ifndef, endif, ifeval
             # expression_before: before []; expression_inside: inside [];
-            # trailing: after ] (only if the line does not end with ])
+            # trailing: after ] - always empty here (see the check above)
             operator, expression_before, expression_inside, trailing = conditional_parts
-
-            # warn about trailing content: asciidoctor does not recognize
-            # a directive unless it is alone on the line, and in our
-            # processing the trailing text is removed together with the
-            # directive line - so the user must know
-            if trailing.strip():
-                self.cond_logger.log(Severity.FORMAT, line.id, None,
-                                      "conditional directive with trailing content - "
-                                      "not recognized by asciidoctor, and the trailing text "
-                                      "is removed together with the directive")
-                logger.warning(f"conditional directive with trailing content on line {line.id} - "
-                               f"not recognized by asciidoctor, and the trailing text is removed "
-                               f"together with the directive")
 
             # Determine subtype and params
             params = {}
@@ -362,7 +370,9 @@ class Parsed:
         # silently left unchanged (important for lint-style runs)
         # note: verbatim blocks and line comments return above, so code
         # examples and comments mentioning directives do not trigger this
-        if regexes.INLINE_CONDITIONAL.search(clean_text):
+        # (the search starts at position 1: a directive AT line start that
+        # is not a valid conditional got its own FORMAT warning above)
+        if regexes.INLINE_CONDITIONAL.search(clean_text, 1):
             self.cond_logger.log(Severity.UNSUPPORTED, line.id, None,
                                   "inline conditional directive (not at line start) - left unchanged")
             logger.warning(f"inline conditional directive (not at line start) on line {line.id} - unsupported, left unchanged")

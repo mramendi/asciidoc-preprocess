@@ -315,17 +315,49 @@ class TestSingleLineConditionals(unittest.TestCase):
 class TestTrailingContentWarning(unittest.TestCase):
     CONFIG = '{"properties": {"otherprops": ["azure"]}}'
 
-    def test_trailing_content_warns_and_processes(self):
-        rc, out, err = run_preprocess(
-            input_text="ifdef::azure[] some trailing junk\nPara.\nendif::[]\n",
-            config_json=self.CONFIG)
+    BROKEN = ("FORMAT:1:line starts with a conditional directive that asciidoctor "
+              "does not recognize (trailing content or no closing bracket) - "
+              "left unchanged as text")
+
+    def test_trailing_content_warns_not_processed(self):
+        # PINNED DESIGN DECISION, do not fix: matches asciidoctor, for which
+        # a directive line not ending with ']' is not a directive at all
+        # (verified: shown as plain text, its endif reported as unmatched).
+        # Warn and leave everything unchanged. (Replaces the earlier
+        # decision to warn and process it as a conditional anyway.)
+        text = "ifdef::azure[] some trailing junk\nPara.\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=text, config_json=self.CONFIG)
         self.assertEqual(rc, 0)
-        self.assertIn("trailing content", err)
-        self.assertIn("not recognized by asciidoctor", err)
-        # the conditional is still processed (agreed behavior: warn only)
-        self.assertIn('[role="otherprops:azure"]', out)
-        # the trailing junk went away with the directive line
-        self.assertNotIn("junk", out)
+        self.assertEqual(out, text)
+        self.assertIn(self.BROKEN, err)
+        self.assertIn("UNSUPPORTED:3:endif encountered with no pair", err)
+        self.assertNotIn("inline conditional directive", err)
+
+    def test_no_closing_bracket_warns_not_processed(self):
+        # same rule; this used to get only the misleading "inline
+        # conditional directive (not at line start)" warning
+        text = "ifdef::azure[no closing bracket\nPara.\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, text)
+        self.assertIn(self.BROKEN, err)
+        self.assertNotIn("inline conditional directive", err)
+
+    def test_trailing_content_on_endif(self):
+        # the endif is not a directive either, so the ifdef has no endif
+        text = "ifdef::azure[]\nPara.\nendif::[] junk\n"
+        rc, out, err = run_preprocess(input_text=text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, text)
+        self.assertIn("FORMAT:3:line starts with a conditional directive", err)
+
+    def test_trailing_whitespace_is_not_trailing_content(self):
+        # asciidoctor tolerates trailing whitespace after the bracket
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[]   \nPara.\nendif::[]\n", config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, '[role="otherprops:azure"]\nPara.\n')
+        self.assertNotIn("FORMAT", err)
 
     def test_clean_directive_no_warning(self):
         rc, out, err = run_preprocess(
@@ -376,7 +408,10 @@ class TestLintMode(unittest.TestCase):
             extra_args=["--lint"])
         self.assertEqual(rc, 0, err)
         self.assertIn("UNSUPPORTED:1:inline conditional directive (not at line start)", out)
-        self.assertIn("FORMAT:3:conditional directive with trailing content", out)
+        self.assertIn("FORMAT:3:line starts with a conditional directive that asciidoctor "
+                      "does not recognize", out)
+        # the directive at line start must not ALSO be reported as inline
+        self.assertNotIn("UNSUPPORTED:3:inline conditional directive", out)
 
 
 class TestPartialClassification(unittest.TestCase):
