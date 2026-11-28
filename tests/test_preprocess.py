@@ -679,6 +679,42 @@ class TestTableConditioning(unittest.TestCase):
                          "|[.otherprops:azure]#{empty}#  e | f |\n"
                          "|[.otherprops:azure]#{empty}#  g | h |\n|===\n")
 
+    # blank lines right after the opening |=== : asciidoctor ignores them
+    # (verified: rows are (a,b),(c,d) with or without them, also when the
+    # first real line is an implicit cell with no leading separator). They
+    # used to get a phantom cell boundary from the first-line rule,
+    # shifting every row boundary after them by one cell.
+
+    def test_leading_blank_line_half_rows_rejected(self):
+        text = ('[cols="2"]\n|===\n\n|a\nifdef::azure[]\n|b\n|c\nendif::[]\n'
+                '|d\n|===\n')
+        rc, out, err = run_preprocess(input_text=text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, text)
+        self.assertIn("UNSUPPORTED:5:Conditional in a table that does not contain only whole rows", err)
+
+    def test_leading_blank_line_whole_row_accepted(self):
+        rc, out, err = run_preprocess(
+            input_text=('[cols="2"]\n|===\n\n|a\n|b\nifdef::azure[]\n|c\n|d\n'
+                        'endif::[]\n|===\n'),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[cols="2"]\n|===\n\n|a\n|b\n'
+                         '|[.otherprops:azure]#{empty}# c\n|d\n|===\n')
+
+    def test_leading_blank_lines_then_implicit_first_cell(self):
+        # the first-line rule (implicit cell at index 0) must apply to the
+        # first NON-blank line
+        rc, out, err = run_preprocess(
+            input_text=('[cols="2"]\n|===\n\n\na\n|b\nifdef::azure[]\n|c\n|d\n'
+                        'endif::[]\n|===\n'),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         '[cols="2"]\n|===\n\n\na\n|b\n'
+                         '|[.otherprops:azure]#{empty}# c\n|d\n|===\n')
+
     def test_escaped_separator_in_row(self):
         # a row starting with content that contains an escaped separator:
         # the slug must go after the first UNESCAPED separator, not after

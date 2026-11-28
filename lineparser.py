@@ -409,7 +409,10 @@ class Parsed:
                                 char == separator and not (i>0 and clean_text[i-1]=="\\") ]
             
             # On the very first line only, if there is no cell boundary at the start, it is added anyway
-            if table_state.get("is_first_line"):
+            # (a BLANK line does not count as the first line: asciidoctor ignores leading blank
+            #  lines in a table - verified - so the flag stays set for the next line; the blank
+            #  line itself falls through to the no-boundaries path below)
+            if table_state.get("is_first_line") and clean_text != "":
                 if not cell_boundaries:
                     cell_boundaries = [0]
                 elif cell_boundaries[0] != 0:
