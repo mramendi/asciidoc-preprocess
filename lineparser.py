@@ -235,11 +235,14 @@ class Parsed:
         logger.debug(f"Parsing line {line.id}")
 
         # first check if this is a conditional
-        if (conditional_match := regexes.CONDITIONAL.match(content)):
-            operator = conditional_match.group(1)  # ifdef, ifndef, endif, ifeval
-            expression_before = conditional_match.group(2)  # before []
-            expression_inside = conditional_match.group(3)  # inside []
-            trailing = conditional_match.group(4)  # after ]
+        # (parsed on clean_text, the rstripped line: asciidoctor tolerates
+        # trailing whitespace after the closing bracket, and the content
+        # runs to a ']' that ends the line - see regexes.parse_conditional)
+        if (conditional_parts := regexes.parse_conditional(clean_text)):
+            # operator: ifdef, ifndef, endif, ifeval
+            # expression_before: before []; expression_inside: inside [];
+            # trailing: after ] (only if the line does not end with ])
+            operator, expression_before, expression_inside, trailing = conditional_parts
 
             # warn about trailing content: asciidoctor does not recognize
             # a directive unless it is alone on the line, and in our

@@ -18,17 +18,42 @@ class DelimiterInfo:
     type: DelimiterType
 
 
-CONDITIONAL = re.compile(r'''
+#  The start of a conditional directive line, up to and including the
+#  opening bracket. The bracket content is split off by parse_conditional
+#  in plain Python (not in the regex), see there.
+CONDITIONAL_PREFIX = re.compile(r'''
       ^                           # start of line
       (ifdef|ifndef|endif|ifeval) # group 1: directive type
       ::                          # literal double colon
       ([^\[\]]*)                  # group 2: expression before brackets (possibly empty)
       \[                          # opening bracket
-      ([^\]]*)                    # group 3: content inside brackets (possibly empty)
-      \]                          # closing bracket
-      (.*)                        # group 4: trailing content (comments, whitespace, etc.)
-      $                           # end of line
   ''', re.VERBOSE)
+
+def parse_conditional(text: str) -> Optional[tuple[str, str, str, str]]:
+    """Parse a conditional directive line (pass the rstripped line).
+    Returns (directive, expression before brackets, content inside
+    brackets, trailing content after the closing bracket), or None if the
+    line is not a conditional directive.
+
+    The bracket content follows asciidoctor (ConditionalDirectiveRx in
+    rx.rb: '\\[(.+)?\\]$'): if the line ends with ']', the content runs to
+    that LAST ']' - so brackets inside the content are kept, e.g.
+    'ifdef::x[See link:u[docs].]' has the content 'See link:u[docs].'
+    and no trailing content. A line that does not end with ']' is not a
+    directive for asciidoctor at all; for it the content runs to the
+    FIRST ']' and the rest is returned as trailing content, so the
+    caller can report it."""
+    m = CONDITIONAL_PREFIX.match(text)
+    if not m:
+        return None
+    rest = text[m.end():]  # everything after the opening bracket
+    if rest.endswith("]"):
+        return m.group(1), m.group(2), rest[:-1], ""
+    first = rest.find("]")
+    if first == -1:
+        # no closing bracket at all: not a conditional directive
+        return None
+    return m.group(1), m.group(2), rest[:first], rest[first+1:]
 
 #  Inline (mid-line) conditional directive: a directive that does NOT start
 #  the line. Real AsciiDoc processes these, but this preprocessor only
@@ -37,12 +62,14 @@ INLINE_CONDITIONAL = re.compile(r'(?:ifdef|ifndef|endif|ifeval)::')
 
 #  Usage:
 
-#   m = _CONDITIONAL.match(line.content)
-#   if m:
-#       directive = m.group(1)      # 'ifdef', 'ifndef', 'endif', 'ifeval'
-#       expr_before = m.group(2)    # Expression before brackets
-#       expr_inside = m.group(3)    # Expression inside brackets
-#       trailing = m.group(4)       # Any trailing content
+#   parsed = parse_conditional(clean_text)  # the rstripped line
+#   if parsed:
+#       directive, expr_before, expr_inside, trailing = parsed
+#       # directive:   'ifdef', 'ifndef', 'endif', 'ifeval'
+#       # expr_before: expression before brackets
+#       # expr_inside: content inside brackets
+#       # trailing:    any trailing content after the closing bracket
+#       #              (non-empty only if the line does not end with ']')
 
 #       # Determine the actual expression based on directive type
 #       if directive == 'ifeval':

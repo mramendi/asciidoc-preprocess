@@ -281,6 +281,29 @@ class TestSingleLineConditionals(unittest.TestCase):
         self.assertEqual(out, "[.otherprops:azure]#...and so on#\n")
         self.assertNotIn("UNSUPPORTED", err)
 
+    def test_brackets_inside_content_kept(self):
+        # asciidoctor: the content runs to the LAST ']' (the line ends with
+        # it); this used to be truncated at the first ']' with a false
+        # "trailing content" FORMAT warning
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[See link:https://example.com[the docs].]\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "[.otherprops:azure]#See link:https://example.com[the docs].#\n")
+        self.assertNotIn("FORMAT", err)
+
+    def test_block_attributes_left_unchanged(self):
+        # needs the full bracket content: '[source,bash]' used to arrive
+        # as '[source,bash' and was wrapped into broken markup
+        self.assert_left_unchanged("ifdef::azure[[source,bash]]\n----\ncode\n----\n",
+                                   "contains block attributes")
+
+    def test_include_left_unchanged_no_format_warning(self):
+        text = "ifdef::azure[include::other.adoc[]]\n"
+        self.assert_left_unchanged(text, "contains a block macro or directive")
+        rc, out, err = run_preprocess(input_text=text, config_json=self.CONFIG)
+        self.assertNotIn("FORMAT", err)
+
     def test_block_syntax_reported_in_lint(self):
         rc, out, err = run_preprocess(
             input_text="ifdef::azure[:product-title: Azure]\n",
