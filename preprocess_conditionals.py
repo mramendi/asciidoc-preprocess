@@ -83,7 +83,12 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
             if not conditioned_content:
                 raise RuntimeError(f"SINGLE_LINE conditional but no parsed content, line {cond.start_id}")
             if cond.values:
-                cond_line.content = "["+dotroles(cond.values)+"]#"+conditioned_content+"#"
+                # strip the edge spaces of the content: a space just inside
+                # either '#' of a constrained span makes asciidoctor render
+                # the whole markup literally. All-space content never reaches
+                # this branch (classified as an endif-less block conditional
+                # with a FORMAT warning), so the strip cannot empty it.
+                cond_line.content = "["+dotroles(cond.values)+"]#"+conditioned_content.strip()+"#"
             else:
                 # empty role set (ifndef on a single-value property):
                 # directive removed, content left unconditioned
@@ -159,7 +164,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
             marker = first_line.state_stack.top().get("marker")
             if not marker:
                 raise RuntimeError(f"Classified as PART_START_LIST_ITEM but no marker found in state, line {first_line.id}")
-            content_after_marker = first_line.content[len(marker)+1:] # remove marker and space after it
+            content_after_marker = first_line.content[len(marker):].lstrip() # remove marker and ALL separator whitespace (LIST_ITEM allows [ \t]+; +1 left extra spaces inside the span, which asciidoctor then renders literally)
             first_line.content = marker+" ["+dotroles(cond.values)+"]#"+content_after_marker
             last_line.append("#")
         elif cond.type == ConditionalType.GROUP_START_LIST_ITEM:
@@ -172,7 +177,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                 if not marker:
                     raise RuntimeError(f"Classified as GROUP_START_LIST_ITEM but no marker found in state, line {first_line.id}")
                 # this is the first one in the group so it does get the marker
-                content_after_marker = first_line.content[len(marker)+1:] # remove marker and space after it
+                content_after_marker = first_line.content[len(marker):].lstrip() # remove marker and ALL separator whitespace (LIST_ITEM allows [ \t]+; +1 left extra spaces inside the span, which asciidoctor then renders literally)
                 first_line.content = marker+" ["+dotroles(cond.values)+"]#"+content_after_marker
                 last_line.append("#")
                 check_role_placed(cond)
@@ -197,7 +202,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                         raise RuntimeError(f"Classified as GROUP_START_LIST_ITEM but marker in state not the same as previous group member, line {first_line.id}")
 
                     # this is a subsequent group member so it gets its marker removed
-                    content_after_marker = first_line.content[len(marker)+1:] # remove marker and space after it
+                    content_after_marker = first_line.content[len(marker):].lstrip() # remove marker and ALL separator whitespace (LIST_ITEM allows [ \t]+; +1 left extra spaces inside the span, which asciidoctor then renders literally)
                     if cond.values:
                         first_line.content = "["+dotroles(cond.values)+"]#"+content_after_marker
                         last_line.append("#")
@@ -407,7 +412,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                     marker = current_line.state_stack.top().get("marker")
                     if not marker:
                         raise RuntimeError(f"Line classified as LIST_ITEM but no marker found in state, line {current_line.id}")
-                    content_after_marker = current_line.content[len(marker)+1:] # remove marker and space after it
+                    content_after_marker = current_line.content[len(marker):].lstrip() # remove marker and ALL separator whitespace (LIST_ITEM allows [ \t]+; +1 left extra spaces inside the span, which asciidoctor then renders literally)
                     current_line.content = marker+" ["+dotroles(cond.values)+"]#{empty}# "+content_after_marker
                     logger.debug(f"      Walking the contents of the list item")
                     list_start_line = current_line.state_stack.top().get("list_start_line")

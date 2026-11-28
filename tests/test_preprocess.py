@@ -184,6 +184,27 @@ class TestSingleLineConditionals(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(out, "[.otherprops:azure]#Only on Azure.#\n")
 
+    # a space just inside either '#' of a constrained span makes
+    # asciidoctor render the whole markup literally (verified), so the
+    # edge spaces of bracket content are stripped before wrapping.
+    # All-space content never reaches this branch (it is classified as
+    # an endif-less block conditional with a FORMAT warning), so the
+    # strip cannot empty the content.
+
+    def test_trailing_space_in_bracket_content(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[Some text ]\nnext line\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "[.otherprops:azure]#Some text#\nnext line\n")
+
+    def test_leading_space_in_bracket_content(self):
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[ Some text]\nnext line\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "[.otherprops:azure]#Some text#\nnext line\n")
+
     def test_ifdef_with_translation(self):
         rc, out, err = run_preprocess(
             input_text="ifdef::k8s[Only with Kubernetes.]\n",
@@ -1761,6 +1782,49 @@ class TestJointListGroupShapes(unittest.TestCase):
                          ". [.otherprops:b]#{empty}# Do B\n"
                          ". [.otherprops:c]#Do C#\n"
                          "More of step C\n")
+
+
+class TestMultiSpaceAfterListMarker(unittest.TestCase):
+    """Regression tests: the list item branches recovered the text after the
+       marker with len(marker)+1, assuming exactly one separator space. The
+       LIST_ITEM rule allows [ \t]+ after the marker, so with two spaces the
+       leftover space landed just inside the opening '#' of the span - and
+       a space at a span edge makes asciidoctor render the whole markup
+       literally (verified by rendering). The text is now recovered with
+       lstrip after the marker, in all four branches."""
+    CONFIG = '{"properties": {"otherprops": ["a", "b"]}}'
+
+    def test_partial_item_double_space(self):
+        # PART_START span form: the span content must start at the text
+        rc, out, err = run_preprocess(
+            input_text="ifdef::a[]\n*  Do A\nendif::[]\ncontinued text\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "* [.otherprops:a]#Do A#\ncontinued text\n")
+
+    def test_group_double_space(self):
+        # group head and member spans (both rewrite the member text)
+        rc, out, err = run_preprocess(
+            input_text=("ifdef::a[]\n*  Start one\nendif::[]\n"
+                        "ifdef::b[]\n*  Start two\nendif::[]\n"
+                        "+\nCommon continuation\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "* [.otherprops:a]#Start one#\n"
+                         "[.otherprops:b]#Start two#\n"
+                         "+\nCommon continuation\n")
+
+    def test_slug_double_space(self):
+        # the BLOCKS slug form was only cosmetically wrong (double space
+        # after the slug, still rendered) - now a single space
+        rc, out, err = run_preprocess(
+            input_text="ifdef::a[]\n*  Do A\nendif::[]\n* plain step\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         "* [.otherprops:a]#{empty}# Do A\n* plain step\n")
 
 
 class TestRoleMergeIntoAttributes(unittest.TestCase):
