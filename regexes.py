@@ -6,8 +6,12 @@ from typing import Optional
 
 class DelimiterType(Enum):
     """Types of delimiters."""
-    NORMAL = auto()      # Regular delimited blocks (e.g., ----)
-    VERBATIM = auto()    # Verbatim blocks (e.g., ===, ****, ++++, ____)
+    # the split is made by is_delimiter_verbatim below: only the first
+    # character matters (- + / . are verbatim), NOT the block's meaning in
+    # asciidoctor - e.g. an example block (====) is NORMAL here because its
+    # content is parsed, while a passthrough (++++) is VERBATIM
+    NORMAL = auto()      # Content parsed: ====, ****, ____ and the -- open block
+    VERBATIM = auto()    # Content not parsed: ----, ++++, ////, ....
     TABLE = auto()       # Table blocks (e.g., |===, ,===, !===, :===)
 
 
@@ -113,8 +117,8 @@ def get_delimiter_info(content: str) -> Optional[DelimiterInfo]:
     Returns DelimiterInfo with delimiter string and type, or None.
 
     Delimiter types:
-    - NORMAL: Regular delimited blocks (----, etc.)
-    - VERBATIM: Verbatim blocks (====, ****, ++++, ____)
+    - NORMAL: content parsed (====, ****, ____, and the -- open block)
+    - VERBATIM: content not parsed (----, ++++, ////, ....)
     - TABLE: Table blocks (|===, ,===, !===, :===)
     """
     stripped = content.rstrip()
@@ -139,14 +143,14 @@ def get_delimiter_info(content: str) -> Optional[DelimiterInfo]:
 
 def is_delimiter_verbatim(delimiter: str) -> bool:
     """Checks if a delimiter denotes a verbatim block.
-    TODO: temporarily tables are considered verbatim blocks
-    IMPORTANT: Does NOT check what is passed is actually a valid delimiter"""
+    IMPORTANT: Does NOT check what is passed is actually a valid delimiter.
+    Only ever called on FOUR_MORE_DELIM matches and the -- open block (see
+    get_delimiter_info): table delimiters return there before this is
+    reached, so a table first character cannot occur here - the former
+    table branch was unreachable and is gone."""
     if delimiter == "--":
         return False
-    if delimiter[0] in ["-", "+", "/", "."]: 
-        return True
-    # TODO temporarily marking table as verbatim
-    if delimiter[0] in ["!", ":", ",", "|"]: 
+    if delimiter[0] in ["-", "+", "/", "."]:
         return True
     return False
 
@@ -473,14 +477,7 @@ CELL_SPEC_START_RX = re.compile(
     r'([<^>](?:\.[<^>]?)?|(?:[<^>]?\.)?[<^>])?([a-z])?$'
 )
 
-def find_unescaped(text: str, char: str, start: int = 0) -> int:
-    """Find the first occurrence of char in text at or after start that is
-       NOT escaped by a preceding backslash; -1 if there is none.
-       NOTE: this matches the table cell-boundary semantics used by the
-       lineparser (see the cell_boundaries computation there): a double
-       backslash does NOT unescape - any backslash immediately before the
-       character counts as escaping it."""
-    for i in range(start, len(text)):
-        if text[i] == char and not (i > 0 and text[i-1] == "\\"):
-            return i
-    return -1
+# NOTE: find_unescaped (first unescaped occurrence of a char) was removed
+# here as dead code - it had no callers left since the row-start positions
+# were recorded by the parser directly (f06c158). The escape semantics it
+# documented live on in the cell_boundaries computation in lineparser.
