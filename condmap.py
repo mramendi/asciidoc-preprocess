@@ -377,7 +377,13 @@ class ConditionalsMap:
                         idx+=1
                         continue
                     if prev_line_top_state.subtype == StateSubtype.BLOCK_TITLE:
-                        next_line = self.parsed.next_line(start_line)
+                        # the first CONTENT line, not the raw next line: a
+                        # blank (or comment/attribute entry) between the
+                        # ifdef and the block does not break the title's
+                        # binding (verified against asciidoctor 2.0.26 -
+                        # a block title persists over blank lines), so the
+                        # guard must see the block through such lines
+                        next_line = self.parsed.next_content_line(start_line)
                         if next_line.state_stack.top().type == StateType.DELIMITED_BLOCK:
                             self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "Conditional cuts .BlockTitle off delimited block")
                             end_ids_unsupported.add(end_line_id)

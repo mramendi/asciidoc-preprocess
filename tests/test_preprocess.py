@@ -1125,6 +1125,26 @@ class TestPrefixBeforeConditional(unittest.TestCase):
         self.assertIn("cuts .BlockTitle off delimited block", err)
         self.assertEqual(out, input_text)
 
+    # the forward half of the same guard read only the RAW line after the
+    # ifdef; a blank (or comment) between the ifdef and the block bypassed
+    # it. Both are transparent to the title's binding - a block title
+    # persists over blank lines and comments (verified against
+    # asciidoctor 2.0.26) - so the guard must see the block through them
+
+    def test_blank_between_ifdef_and_block_cuts_title(self):
+        input_text = ".Some title\nifdef::azure[]\n\n----\nx\n----\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("cuts .BlockTitle off delimited block", err)
+        self.assertEqual(out, input_text)
+
+    def test_comment_between_ifdef_and_block_cuts_title(self):
+        input_text = ".Some title\nifdef::azure[]\n// note\n----\nx\n----\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("cuts .BlockTitle off delimited block", err)
+        self.assertEqual(out, input_text)
+
     def test_adjacent_prefix_still_detected(self):
         input_text = "[.attr]\nifdef::azure[]\npara\nendif::[]\n"
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
