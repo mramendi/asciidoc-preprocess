@@ -80,9 +80,8 @@ The full semantics of both formats are specified in `conditionals-config.md`. Wi
 - **Joint List Item Groups**: Handles the pattern where multiple conditional list items share a common continuation marker (`+`)
 - **Tables**: Allows conditionalizing entire rows in PSV tables
 - **Sections**: Supports conditionalizing complete sections (but not module title or partial sections)
-- **Single-Line Conditionals**: Supports single-line `ifdef::attr[content]` syntax where the whole line is the conditional (warns as discouraged)
+- **Single-Line Conditionals**: `ifdef::attr[content]` (content inside the brackets, no `endif`) is rewritten to `[.otherprops:value]#content#`; warned as discouraged. Only *inline* content works: block-level content in the brackets (a list item, section header, delimiter, table, and so on) is unsupported and left unchanged.
 - **Smart Detection**: Automatically determines whether to use block or inline mode based on parsing context
-- **Single-Line Conditionals**: `ifdef::attr[content]` (content inside the brackets, no `endif`) is rewritten to `[.otherprops:value]#content#`
 - **Configurable Values**: Reads the conditional attributes from a legacy list file or a JSON configuration (default filename search: `conditionals.json` first, then `conditionals.lst`)
 - **Multiple DITA Properties**: With a JSON configuration, different attributes can target different properties (`otherprops`, `product`, `audience`, `platform`, ...) with per-attribute value translation
 - **Safety Checks**: Warns about unsupported patterns and leaves them unchanged. Also warns about patterns that are supported but discouraged.

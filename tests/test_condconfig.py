@@ -14,11 +14,25 @@ from condconfig import (ConditionalsConfig, ConfigError, UnknownAttributeError,
 import condconfig
 
 
+# temp files created by write_temp, deleted once after all tests
+# (mkstemp files are never cleaned up by themselves)
+_temp_files: list = []
+
+
 def write_temp(content: str, suffix: str = "") -> str:
     fd, path = tempfile.mkstemp(suffix=suffix)
     with os.fdopen(fd, 'w', encoding='utf-8') as f:
         f.write(content)
+    _temp_files.append(path)
     return path
+
+
+def tearDownModule():
+    for path in _temp_files:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 class TestLegacyLoad(unittest.TestCase):
