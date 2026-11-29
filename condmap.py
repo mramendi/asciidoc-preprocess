@@ -181,10 +181,11 @@ class ConditionalsMap:
     def _single_line_unsupported_reason(self, content: str, line: Line) -> Optional[str]:
         """Return why a single-line conditional cannot be wrapped in an
            inline span (for the log message), or None if it can.
-           NOTE: content is the bracket content as captured by the
-           CONDITIONAL regex, which currently stops at the first ']' -
-           so e.g. block attributes content arrives without its closing
-           bracket and the block attributes check does not match it."""
+           NOTE: content is the bracket content as captured by
+           parse_conditional - on a line ending with ']' it runs to the
+           LAST ']' (asciidoctor's rule, since 39aa808), so bracketed
+           constructs arrive complete: '[source,bash]',
+           'include::file.adoc[]' and so on."""
         # any table, supported or not (unsupported tables are already
         # rejected earlier with the verbatim blocks, but check both anyway)
         if (line.state_stack.top_by_type_and_subtype(StateType.DELIMITED_BLOCK,
@@ -200,7 +201,12 @@ class ConditionalsMap:
             return "contains a section header"
         if regexes.get_delimiter_info(content):
             return "contains a block delimiter"
-        if content.startswith("//"):
+        # the parser's own line-comment rule (see the line comment check
+        # in lineparser): '//' followed by a NON-SLASH character or end of
+        # content. '///y' is paragraph text, not a comment - asciidoctor
+        # renders ifdef::a[///y] as the text '///y' (verified), and the
+        # parser's test_three_slash_line_is_content pins the line rule
+        if content.startswith("//") and (len(content) == 2 or content[2] != "/"):
             return "contains a line comment"
         if content.strip() == "+":
             return "contains a list continuation"
@@ -208,8 +214,8 @@ class ConditionalsMap:
             return "contains block attributes"
         if re.match(r"\.[^\s.]", content):
             return "contains a block title"
-        # block macros and directives (include::, image:: ...); no closing
-        # bracket required because of the regex truncation noted above
+        # block macros and directives (include::, image:: ...); the closing
+        # bracket may or may not be part of the captured content
         if re.match(r"[A-Za-z0-9_-]+::\S*\[", content):
             return "contains a block macro or directive"
         return None

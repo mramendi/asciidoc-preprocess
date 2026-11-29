@@ -287,6 +287,18 @@ class TestSingleLineConditionals(unittest.TestCase):
         self.assert_left_unchanged("ifdef::azure[// comment]\n",
                                    "contains a line comment")
 
+    def test_three_slash_content_not_a_comment(self):
+        # '///y' is paragraph text, not a line comment: the parser's own
+        # rule is '//' followed by a NON-SLASH character (pinned at line
+        # level by test_three_slash_line_is_content), and asciidoctor
+        # renders ifdef::a[///y] as the text '///y' (verified). The check
+        # here used bare startswith('//') and falsely rejected it
+        rc, out, err = run_preprocess(
+            input_text="ifdef::azure[///y]\nafter\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "[.otherprops:azure]#///y#\nafter\n")
+
     def test_list_continuation_left_unchanged(self):
         self.assert_left_unchanged("* item\nifdef::azure[+]\npara\n",
                                    "contains a list continuation")
