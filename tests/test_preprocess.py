@@ -503,6 +503,32 @@ class TestPartialClassification(unittest.TestCase):
     # and the whole-paragraph role then covered unconditional lines after
     # the endif.
 
+    # a conditional wrapping only a + joiner used to classify as PARTIAL,
+    # wrapping the joiner in a span - but a span-wrapped + is no longer a
+    # joiner, so the continuation broke in every build and a literal '+'
+    # showed up in the text (verified by rendering). It is now UNSUPPORTED
+    # and left unchanged: the joiner is plumbing, so it can only be
+    # conditioned together with the content it attaches.
+
+    def test_conditional_wrapping_only_joiner(self):
+        rc, out, err = run_preprocess(
+            input_text="* item\nifdef::azure[]\n+\nendif::[]\nJoined para\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("UNSUPPORTED:2-4:Conditional wraps a list continuation joiner (+)", err)
+        self.assertEqual(out,
+                         "* item\nifdef::azure[]\n+\nendif::[]\nJoined para\n")
+
+    def test_conditional_wrapping_only_joiner_before_block(self):
+        # same rejection when the joiner attaches a delimited block
+        rc, out, err = run_preprocess(
+            input_text="* item\nifdef::azure[]\n+\nendif::[]\n----\ncode\n----\n",
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("UNSUPPORTED:2-4:Conditional wraps a list continuation joiner (+)", err)
+        self.assertEqual(out,
+                         "* item\nifdef::azure[]\n+\nendif::[]\n----\ncode\n----\n")
+
     def test_trailing_comment_before_endif_partial(self):
         # same expectation as the no-comment case: a span on the
         # conditional's text only

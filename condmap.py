@@ -591,6 +591,23 @@ class ConditionalsMap:
                     idx+=1
                     continue 
 
+            # a conditional starting on a + joiner cannot be rendered: a
+            # span-wrapped + is no longer a joiner, so the continuation
+            # breaks in every build and a literal '+' shows up in the text
+            # (verified by rendering). The joiner is plumbing: the content
+            # it attaches is what decides whether it can be conditioned,
+            # so the author must condition them together - or not at all.
+            # (This is the case the TODO at the partial gate below used
+            # to anticipate.)
+            if (first_line_top_state.type == StateType.LIST_ITEM and
+                    first_line_top_state.subtype == StateSubtype.JOINER):
+                self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, end_line_id,
+                                     "Conditional wraps a list continuation joiner (+) - "
+                                     "condition the joiner together with the content it attaches")
+                end_ids_unsupported.add(end_line_id)
+                idx += 1
+                continue
+
             # Process a partial that is clearly a partial from the start side
             # So mid-paragraph or mid-list-item
             if (((first_line_top_state.type,first_line_top_state.subtype) ==
@@ -599,7 +616,9 @@ class ConditionalsMap:
                      not first_line_top_state.subtype in [StateSubtype.FIRST_LINE,
                                                           StateSubtype.TERMINATED,
                                                            StateSubtype.JOINED_DELIMITED_BLOCK ])):
-                 # TODO this makes starting/ending on a joiner unsupported, maybe add some way for it
+                 # TODO ending on a joiner (text, then +) is unsupported here via the
+                 # state comparison below; starting on a joiner is rejected above with
+                 # a specific message. Maybe add some way to condition joiners someday.
 
                  # this works as a partial if the last non-blank line has the exact same state
                  if first_line.state_stack == last_non_blank_line.state_stack :
