@@ -1145,6 +1145,27 @@ class TestPrefixBeforeConditional(unittest.TestCase):
         self.assertIn("cuts .BlockTitle off delimited block", err)
         self.assertEqual(out, input_text)
 
+    # a title before a conditional with NO content line after the ifdef
+    # (body empty, blanks-only, or attributes-only, nothing after the
+    # endif) used to crash the run: next_content_line walked past the
+    # endif and returned None at document end, and the guard dereferenced
+    # it. The guard now stays silent and the body is rejected by the
+    # empty-conditional and content walks instead.
+
+    def test_title_before_empty_conditional_no_crash(self):
+        input_text = ".Some title\nifdef::azure[]\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Empty conditional", err)
+        self.assertEqual(out, input_text)
+
+    def test_title_before_attrs_only_conditional_no_crash(self):
+        input_text = ".Some title\nifdef::azure[]\n:attr: v\nendif::[]\n"
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("no content except blank lines, comments and attribute entries", err)
+        self.assertEqual(out, input_text)
+
     def test_adjacent_prefix_still_detected(self):
         input_text = "[.attr]\nifdef::azure[]\npara\nendif::[]\n"
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)

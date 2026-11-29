@@ -384,7 +384,14 @@ class ConditionalsMap:
                         # a block title persists over blank lines), so the
                         # guard must see the block through such lines
                         next_line = self.parsed.next_content_line(start_line)
-                        if next_line.state_stack.top().type == StateType.DELIMITED_BLOCK:
+                        # next_content_line returns None when there is no
+                        # content line from the ifdef to the end of the
+                        # document (empty/blanks-only/comments-only/
+                        # attributes-only body): then there is no block to
+                        # cut the title from, and the body is rejected by
+                        # the empty-conditional and content walks below
+                        if (next_line is not None and
+                                next_line.state_stack.top().type == StateType.DELIMITED_BLOCK):
                             self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "Conditional cuts .BlockTitle off delimited block")
                             end_ids_unsupported.add(end_line_id)
                             idx+=1
