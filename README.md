@@ -19,7 +19,7 @@ linting_result = lint_file("filename.adoc")
 
 The returned value is a list of dicts, each dict contains the following keys:
 
-* `"severity"`: `"UNSUPPORTED"`, `"DISCOURAGED"`, `"FORMAT"`, or `"BUG"`. A `"FATAL"` value exists but is at present not used. BUG means an internal processing error; FORMAT means an Asciidoc error (or something the preprocessor perceives as an Asciidoc error); UNSUPPORTED and DISCOURAGED relate to conditionals.
+* `"severity"`: `"UNSUPPORTED"`, `"DISCOURAGED"`, `"FORMAT"`, `"FATAL"`, or `"BUG"`. FATAL is used in lint mode for expressions that mix attributes from several properties (in processing mode those abort the run instead); like the unknown-value UNSUPPORTED entries, it only appears when a configuration is available - structural linting works without one. BUG means an internal processing error; FORMAT means an Asciidoc error (or something the preprocessor perceives as an Asciidoc error); UNSUPPORTED and DISCOURAGED relate to conditionals.
 
 * `"start_line"`: number of the start line of the conditional (the first line is number 1) or the input line where a format/bug issue has happened
 
