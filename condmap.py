@@ -1,7 +1,7 @@
 from lineparser import Parsed
 from line_types import Line, State, StateType, StateSubtype, StateStack
 from condconfig import (ConditionalsConfig, ConfigError, UnknownAttributeError,
-                        MixedPropertiesError, RolePair)
+                        MixedPropertiesError, EmptyComplementError, RolePair)
 from typing import List, Optional, Set
 from enum import Enum, auto
 from dataclasses import dataclass
@@ -103,9 +103,27 @@ class ConditionalsMap:
             return [("", attr) for attr in condition_attributes]
         try:
             # resolves to ordered (property, value) pairs;
-            # ifndef gets the per-property complement;
-            # an empty result (single-value property) means "no roles"
+            # ifndef gets the per-property complement
             return self.config.resolve_expression(operator, condition_attributes)
+        except EmptyComplementError as e:
+            # an ifndef excluding every value of its property cannot be
+            # represented as roles: DITA filtering includes by default and
+            # needs at least one value to exclude. Treated like an unknown
+            # attribute: left unchanged with an UNSUPPORTED entry, NOT
+            # silently dropped - the author expects the ifndef to work.
+            # The fix is in the configuration: give the property at least
+            # one more value (it may be one never used in builds).
+            message = (f"ifndef expression {expression} excludes every value of "
+                       f"property '{e.property}' - DITA filtering includes by default "
+                       f"and needs at least one value to exclude; define another value "
+                       f"for the property. Left unchanged")
+            logger.warning(f"ifndef expression {expression} at line {start_line.id} "
+                           f"excludes every value of property '{e.property}' - unsupported, left unchanged")
+            self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, message)
+            if self.lint:
+                # linting with a configuration: report but still classify
+                return [("", attr) for attr in condition_attributes]
+            return None
         except UnknownAttributeError as e:
             logger.warning(f"ifdef/ifndef expression {expression} uses undefined value '{e.attribute}' - unsupported, line {start_line.id}")
             self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,

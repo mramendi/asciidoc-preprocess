@@ -50,6 +50,23 @@ class MixedPropertiesError(Exception):
         super().__init__(f"attributes resolve to several properties: {', '.join(properties)}")
 
 
+class EmptyComplementError(Exception):
+    """An ifndef expression excludes every value of its property.
+
+    DITA filtering includes by default and needs at least one value to
+    exclude, so an ifndef with an empty complement cannot be represented.
+    The property needs at least one more value (which may be one that is
+    never used in builds).
+    """
+
+    def __init__(self, prop: str, attributes: List[str]):
+        self.property = prop
+        self.attributes = attributes
+        super().__init__(
+            f"ifndef on '{', '.join(attributes)}' excludes every value of "
+            f"property '{prop}'")
+
+
 class ConditionalsConfig:
     """Internal representation of a conditionals configuration.
 
@@ -85,7 +102,7 @@ class ConditionalsConfig:
                 only = next(iter(attrs))
                 logger.warning(
                     f"property '{prop}' has only one value ('{only}'); "
-                    f"ifndef on it produces an empty role set")
+                    f"ifndef on it will not work (unsupported)")
             # aliasing: two attributes mapping to the same value
             value_to_attrs: Dict[str, List[str]] = {}
             for attr, value in attrs.items():
@@ -118,11 +135,12 @@ class ConditionalsConfig:
         Returns an ordered (configuration order), deduplicated list.
         For ifndef, the complement is computed within the property of the
         named attributes: all other attributes of that property.
-        An empty list means "no roles" (e.g. ifndef on a single-value
-        property) - the caller decides how to handle that.
 
         Raises UnknownAttributeError if any attribute is not configured.
         Raises MixedPropertiesError if the attributes span properties.
+        Raises EmptyComplementError if an ifndef excludes every value of
+        its property (e.g. ifndef on a single-value property) - DITA
+        filtering includes by default and needs a value to exclude.
         """
         if not attributes:
             raise ConfigError("cannot resolve an empty expression")
@@ -139,8 +157,13 @@ class ConditionalsConfig:
         if operator == "ifdef":
             return self._pairs_for_property(prop, set(attributes))
         elif operator == "ifndef":
-            return self._pairs_for_property(prop,
-                                            set(self.properties[prop]) - set(attributes))
+            complement_attrs = set(self.properties[prop]) - set(attributes)
+            if not complement_attrs:
+                # DITA filtering includes by default and needs at least one
+                # value to exclude: an ifndef covering every value of its
+                # property cannot be represented as roles
+                raise EmptyComplementError(prop, attributes)
+            return self._pairs_for_property(prop, complement_attrs)
         else:
             raise ConfigError(f"unsupported operator '{operator}'")
 

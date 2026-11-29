@@ -73,6 +73,17 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
         _role_placed = False
         logger.debug(f"Processing conditional {idx}: {cond.type.name}, lines {cond.start_id}-{cond.end_id}, values: {', '.join(prop+':'+value for prop, value in cond.values)}")
 
+        # an empty role set cannot occur: an ifndef excluding every value of
+        # its property is rejected as UNSUPPORTED at classification (it
+        # cannot be represented as roles - DITA filtering includes by
+        # default and needs a value to exclude), and every other resolution
+        # yields at least one pair. The empty-role-set paths that used to
+        # silently drop the markers here are gone; fail loudly instead of
+        # emitting '[]#' junk if this invariant is ever broken.
+        if not cond.values:
+            raise RuntimeError(f"Conditional at line {cond.start_id} has an empty role set - "
+                               f"this should have been rejected at classification")
+
         # single-line conditional is its own thing - the line IS the conditional,
         # so it is rewritten in place and the subsequent logic does not apply
         if cond.type == ConditionalType.SINGLE_LINE:
@@ -82,25 +93,12 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
             conditioned_content = cond_line.state_stack.top().get("content")
             if not conditioned_content:
                 raise RuntimeError(f"SINGLE_LINE conditional but no parsed content, line {cond.start_id}")
-            if cond.values:
-                # strip the edge spaces of the content: a space just inside
-                # either '#' of a constrained span makes asciidoctor render
-                # the whole markup literally. All-space content never reaches
-                # this branch (classified as an endif-less block conditional
-                # with a FORMAT warning), so the strip cannot empty it.
-                cond_line.content = "["+dotroles(cond.values)+"]#"+conditioned_content.strip()+"#"
-            else:
-                # empty role set (ifndef on a single-value property):
-                # directive removed, content left unconditioned
-                logger.info(f"Single-line conditional at line {cond.start_id} resolved to an empty role set - directive removed, content left unconditioned")
-                cond_line.content = conditioned_content
-            idx += 1
-            continue
-
-        if not cond.values:
-            # empty role set (ifndef on a single-value property):
-            # no roles, but the markers are still removed by remove_conditionals
-            logger.info(f"Conditional at lines {cond.start_id}-{cond.end_id} resolved to an empty role set - markers removed, content left unconditioned")
+            # strip the edge spaces of the content: a space just inside
+            # either '#' of a constrained span makes asciidoctor render
+            # the whole markup literally. All-space content never reaches
+            # this branch (classified as an endif-less block conditional
+            # with a FORMAT warning), so the strip cannot empty it.
+            cond_line.content = "["+dotroles(cond.values)+"]#"+conditioned_content.strip()+"#"
             idx += 1
             continue
 
@@ -202,19 +200,12 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                         raise RuntimeError(f"Classified as GROUP_START_LIST_ITEM but marker in state not the same as previous group member, line {first_line.id}")
 
                     # this is a subsequent group member so it gets its marker removed
+                    # (an empty role set cannot occur here - see the invariant
+                    # check at the top of the loop)
                     content_after_marker = first_line.content[len(marker):].lstrip() # remove marker and ALL separator whitespace (LIST_ITEM allows [ \t]+; +1 left extra spaces inside the span, which asciidoctor then renders literally)
-                    if cond.values:
-                        first_line.content = "["+dotroles(cond.values)+"]#"+content_after_marker
-                        last_line.append("#")
-                        check_role_placed(cond)
-                    else:
-                        # empty role set (ifndef on a single-value property):
-                        # no roles, content left unconditioned - the same rule
-                        # as the standalone guard at the top of the loop, which
-                        # the member loop here used to bypass (emitting '[]#'
-                        # junk and a stray '#' span)
-                        logger.info(f"Group member conditional at line {cond.start_id} resolved to an empty role set - markers removed, content left unconditioned")
-                        first_line.content = content_after_marker
+                    first_line.content = "["+dotroles(cond.values)+"]#"+content_after_marker
+                    last_line.append("#")
+                    check_role_placed(cond)
 
                     # Update next_line_id for next iteration
                     next_line = parsed.next_line(parsed.line_by_id(cond.end_id))
@@ -473,7 +464,8 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
             if not current_line:
                 raise RuntimeError(f"While processing block conditional from line {cond.start_id} hit EOF instead of endif")
         # reached by PARTIAL, TABLE_ROWS, PART_START_LIST_ITEM, BLOCKS and
-        # SINGLE_LIST_ITEM; SINGLE_LINE, empty role sets and groups exit above
+        # SINGLE_LIST_ITEM; SINGLE_LINE and groups exit above (empty role
+        # sets are rejected at classification and never reach this loop)
         check_role_placed(cond)
         idx += 1
 

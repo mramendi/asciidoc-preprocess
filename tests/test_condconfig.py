@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 from condconfig import (ConditionalsConfig, ConfigError, UnknownAttributeError,
-                        MixedPropertiesError, load_legacy, load_json, load_from_args,
+                        MixedPropertiesError, EmptyComplementError, load_legacy,
+                        load_json, load_from_args,
                         DEFAULT_JSON_CONFIG, DEFAULT_LEGACY_LIST)
 
 import condconfig
@@ -142,8 +143,13 @@ class TestResolution(unittest.TestCase):
                          [("platform", "f")])
 
     def test_ifndef_single_value_empty(self):
+        # an ifndef excluding every value of its property cannot be
+        # represented as roles (DITA filtering includes by default and
+        # needs a value to exclude) - rejected here, handled as
+        # UNSUPPORTED by the callers
         config = ConditionalsConfig({"platform": {"edge": "edge"}}, "json")
-        self.assertEqual(config.resolve_expression("ifndef", ["edge"]), [])
+        with self.assertRaises(EmptyComplementError):
+            config.resolve_expression("ifndef", ["edge"])
 
     def test_unknown_attribute(self):
         with self.assertRaises(UnknownAttributeError):

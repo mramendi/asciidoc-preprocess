@@ -87,11 +87,14 @@ class TestJsonPath(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("several properties", err)
 
-    def test_single_value_empty_output(self):
+    def test_single_value_empty_complement_fatal(self):
+        # ifndef on the only value of a property cannot work (DITA
+        # filtering includes by default and needs a value to exclude):
+        # clean error, not a silently empty output
         config = '{"properties": {"platform": ["edge"], "otherprops": ["a"]}}'
         rc, out, err = run_values_ifndef(["edge"], config_json=config)
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(out, "\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("complement is empty", err)
 
 
 class TestSelection(unittest.TestCase):

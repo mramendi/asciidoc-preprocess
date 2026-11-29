@@ -68,14 +68,17 @@ class TestRolePlacedCheck(unittest.TestCase):
         self.assertEqual(len(bugs), 1)
         self.assertEqual(bugs[0]["start_line"], 5)
 
-    def test_empty_role_set_no_bug(self):
-        # an empty role set deliberately places no role - not a BUG
+    def test_empty_role_set_rejected(self):
+        # an empty role set can no longer occur: an ifndef excluding every
+        # value of its property is rejected as UNSUPPORTED at
+        # classification. If one ever reaches processing anyway, fail
+        # loudly instead of emitting '[]#' junk or dropping the markers
         parsed, cond_map, cond_logger = build("ifdef::a[]\nSome para.\nendif::[]\n")
         cond_map.conditionals[:] = [Conditional(
             type=ConditionalType.BLOCKS, start_id=1, end_id=3, values=[],
             first_content_id=2, last_content_id=2)]
-        process_conditionals(parsed, cond_map)
-        self.assertEqual(bug_entries(cond_logger), [])
+        with self.assertRaises(RuntimeError):
+            process_conditionals(parsed, cond_map)
 
 
 if __name__ == "__main__":

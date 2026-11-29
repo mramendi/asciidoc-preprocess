@@ -16,7 +16,7 @@ import sys
 import argparse
 import re
 from condconfig import (ConfigError, UnknownAttributeError, MixedPropertiesError,
-                        load_from_args, DEFAULT_ATTRIBUTE)
+                        EmptyComplementError, load_from_args, DEFAULT_ATTRIBUTE)
 from preprocess_conditionals import dotroles, attroles
 
 
@@ -100,6 +100,13 @@ Examples:
         except MixedPropertiesError as e:
             print(f"Error: values resolve to several properties "
                   f"({', '.join(e.properties)})", file=sys.stderr)
+            sys.exit(1)
+        except EmptyComplementError:
+            print("Error: the ifndef complement is empty - the given values cover "
+                  "every value of the property, and DITA filtering includes by "
+                  "default and needs at least one value to exclude. Give the "
+                  "property at least one more value (it may be one never used "
+                  "in builds).", file=sys.stderr)
             sys.exit(1)
         except ConfigError as e:
             print(f"Error: {e}", file=sys.stderr)

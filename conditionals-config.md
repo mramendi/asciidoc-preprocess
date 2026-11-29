@@ -130,11 +130,15 @@ in the expression) are resolved against the configuration:
   - Example: with `otherprops` = {a, b, c} and `platform` = {d, e, f},
     `ifndef::a[]` produces roles for `b` and `c` only.
 - Mixed-property expressions error out the same as for ifdef.
-- If the complement is **empty** (the named attribute is the only value
-  configured for its property), the conditional is processed as a no-op:
-  the `ifndef`/`endif` markers are removed, no roles are emitted, and the
-  content remains unconditioned (always shown). An informational log line
-  is produced per occurrence.
+- If the complement is **empty** (the named attributes cover every value
+  configured for the property — e.g. `ifndef` on the only value of a
+  single-value property), the conditional is **UNSUPPORTED** and left
+  entirely unchanged, with an `UNSUPPORTED` log entry per occurrence.
+  DITA filtering includes by default and needs at least one value to
+  exclude, so an empty complement cannot be represented as roles; the
+  author expects the `ifndef` to work, so it must not be silently
+  dropped. The fix belongs in the configuration: give the property at
+  least one more value (it may be one that is never used in builds).
 
 ### Value payload
 
@@ -159,7 +163,8 @@ The result of resolving a conditional is an ordered, deduplicated list of
    `"k8s": {"value": "openshift"}` and `"openshift": null` produce
    `product:openshift`.
 3. **Property with exactly one configured value** → **warning**: an
-   `ifndef` on that value produces an empty role set. The warning fires
+   `ifndef` on that value will not work (it is rejected as UNSUPPORTED
+   at use time — see the ifndef section). The warning fires
    unconditionally at load time, even if the value is only ever used with
    `ifdef` in the documents.
 

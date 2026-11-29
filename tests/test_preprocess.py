@@ -114,7 +114,12 @@ class TestJsonSemantics(unittest.TestCase):
         self.assertNotIn("product:openshift product:openshift", out)
         self.assertIn("map to value 'openshift'", err)
 
-    def test_single_value_property_noop(self):
+    def test_single_value_property_ifndef_unsupported(self):
+        # ifndef on the only value of a property cannot be represented as
+        # roles (DITA filtering includes by default and needs a value to
+        # exclude): UNSUPPORTED and left unchanged - NOT silently dropped,
+        # because the author expects the ifndef to work. The fix is in the
+        # configuration: give the property another value.
         rc, out, err = run_preprocess(
             input_text="ifndef::edge[]\nStays unconditional.\nendif::[]\n",
             config_json='{"properties": {"otherprops": ["azure", "aws"], '
@@ -122,8 +127,10 @@ class TestJsonSemantics(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         # load-time warning about the single-value property
         self.assertIn("only one value", err)
-        # markers removed, content untouched, no roles
-        self.assertEqual(out, "Stays unconditional.\n")
+        self.assertIn("UNSUPPORTED:1:ifndef expression edge excludes every value "
+                      "of property 'platform'", err)
+        # entirely unchanged, markers included
+        self.assertEqual(out, "ifndef::edge[]\nStays unconditional.\nendif::[]\n")
 
     def test_unknown_value_left_unchanged(self):
         rc, out, err = run_preprocess(
@@ -219,13 +226,17 @@ class TestSingleLineConditionals(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(out, "[.audience:developer]#Not for admins.#\n")
 
-    def test_ifndef_empty_complement_bare_content(self):
+    def test_ifndef_empty_complement_left_unchanged(self):
+        # single-value property: the ifndef cannot be represented as roles,
+        # so the directive is UNSUPPORTED and left entirely unchanged
+        # (it used to be silently rewritten to bare content)
         rc, out, err = run_preprocess(
             input_text="ifndef::edge[Not edge-specific.]\n",
             config_json=self.CONFIG)
         self.assertEqual(rc, 0, err)
-        # single-value property: directive removed, content unconditioned
-        self.assertEqual(out, "Not edge-specific.\n")
+        self.assertIn("UNSUPPORTED:1:ifndef expression edge excludes every value "
+                      "of property 'platform'", err)
+        self.assertEqual(out, "ifndef::edge[Not edge-specific.]\n")
 
     def test_unknown_attribute_left_unchanged(self):
         rc, out, err = run_preprocess(
@@ -1639,22 +1650,32 @@ class TestGroupMarkerMismatch(unittest.TestCase):
 
 
 class TestGroupMemberEmptyRoleSet(unittest.TestCase):
-    """Regression test: the group member loop bypassed the top-of-loop
-       empty-values guard, emitting '[]#' junk and a stray span for a
-       member whose ifndef complement is empty (single-value property)"""
+    """An ifndef that excludes every value of its property (single-value
+       property) cannot be represented as roles: DITA filtering includes
+       by default and needs at least one value to exclude. It is
+       UNSUPPORTED and left unchanged, like an unknown attribute - not
+       silently dropped. Inside a group this leaves the group in a
+       not-great state (the member keeps its markers and the group
+       splits), which is accepted: the fix belongs in the configuration.
+       (The old behavior - silently removing the markers and leaving the
+       content unconditioned - was removed with the empty-role-set paths.)"""
     CONFIG = '{"properties": {"otherprops": ["only"]}}'
 
-    def test_empty_role_set_member_left_unconditioned(self):
+    def test_empty_role_set_member_left_unchanged(self):
         rc, out, err = run_preprocess(
             input_text=("ifdef::only[]\n* item one\nendif::[]\n"
                         "ifndef::only[]\n* item two\nendif::[]\n"
                         "+\njoined\n"),
             config_json=self.CONFIG)
         self.assertEqual(rc, 0, err)
-        # member one conditioned, member two bare (unconditioned content),
-        # no '[]#' junk
+        self.assertIn("UNSUPPORTED:4:ifndef expression only excludes every value "
+                      "of property 'otherprops'", err)
+        # the ifdef member still processes (as a standalone slug); the
+        # ifndef member keeps its markers and the group splits
         self.assertEqual(out,
-                         "* [.otherprops:only]#item one#\nitem two\n+\njoined\n")
+                         "* [.otherprops:only]#{empty}# item one\n"
+                         "ifndef::only[]\n* item two\nendif::[]\n"
+                         "+\njoined\n")
 
 
 class TestJointListGroupShapes(unittest.TestCase):
