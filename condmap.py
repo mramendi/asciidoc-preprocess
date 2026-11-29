@@ -659,8 +659,13 @@ class ConditionalsMap:
                 # is parsed as a part of this same list item
                 # note the line might not even exist (end of file) in which cases this is
                 # a complete list item
-                # (double call as above: strictly after the endif)
-                next_line = self.parsed.next_content_line(self.parsed.next_line(end_line))
+                # REMOVED AS A DUPLICATE: this recomputed next_line with the
+                # exact expression already used above (before the classification
+                # branches); nothing between there and here mutates the document,
+                # so the value is identical. next_line_state_stack was already
+                # being reused here. Commented out rather than deleted for an
+                # easy step-back if this ever turns out to matter.
+                #next_line = self.parsed.next_content_line(self.parsed.next_line(end_line))
 
                 part_start_list_item = False
 
