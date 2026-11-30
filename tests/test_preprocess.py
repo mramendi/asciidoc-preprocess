@@ -1429,37 +1429,41 @@ class TestRejectionPaths(unittest.TestCase):
         self.assertIn("inside a verbatim block", err)
         self.assertEqual(out, input_text)
 
-    def test_nested_conditional_left_unchanged(self):
-        # nested conditional at the very start of the body: the detector
-        # walks from the RAW line after the ifdef (not the classification
-        # first content line, which the skip loops advance past it)
+    # nested conditionals with the SAME property: the inner is rejected
+    # (roles would compose into OR where nesting means AND) and left
+    # unchanged; the outer still processes. The old blanket rejection
+    # ("outer conditional left unchanged") is gone.
+
+    def test_nested_same_property_inner_rejected(self):
         input_text = "Para.\n\nifdef::azure[]\nifdef::aws[]\nNested.\nendif::[]\nendif::[]\n"
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
-        self.assertEqual(rc, 0)
-        self.assertIn("Conditional is nested", err)
-        self.assertIn("outer conditional left unchanged", err)
-        self.assertEqual(out, input_text)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("UNSUPPORTED:4-6:Conditional is nested inside a conditional using "
+                      "the same property (otherprops)", err)
+        # the outer (BLOCKS) processes; the raw inner stays inside it
+        self.assertEqual(out,
+                         "Para.\n\nifdef::aws[]\n[role=\"otherprops:azure\"]\n"
+                         "Nested.\nendif::[]\n")
 
-    def test_nested_conditional_mid_body_left_unchanged(self):
-        # nesting detected after the first content line: also rejected
-        # (previously the outer was processed with only a warning, placing
-        # the role line relative to the surviving inner conditional)
+    def test_nested_same_property_mid_body(self):
         input_text = "ifdef::azure[]\nContent.\nifdef::aws[]\nMore.\nendif::[]\nendif::[]\n"
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
-        self.assertEqual(rc, 0)
-        self.assertIn("Conditional is nested", err)
-        self.assertIn("outer conditional left unchanged", err)
-        self.assertEqual(out, input_text)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Conditional is nested inside a conditional using "
+                      "the same property (otherprops)", err)
+        self.assertEqual(out,
+                         "[role=\"otherprops:azure\"]\nContent.\n"
+                         "ifdef::aws[]\nMore.\nendif::[]\n")
 
-    def test_nested_single_line_conditional_left_unchanged(self):
-        # a nested single-line conditional has no endif to collect - the
-        # detection must still reject the outer (found flag, empty set)
+    def test_nested_same_property_single_line_inner(self):
         input_text = "Para.\n\nifdef::azure[]\nContent.\nifdef::aws[inline]\nMore.\nendif::[]\n"
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
-        self.assertEqual(rc, 0)
-        self.assertIn("Conditional is nested", err)
-        self.assertIn("outer conditional left unchanged", err)
-        self.assertEqual(out, input_text)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("UNSUPPORTED:5:Conditional is nested inside a conditional using "
+                      "the same property (otherprops)", err)
+        self.assertEqual(out,
+                         "Para.\n\n[role=\"otherprops:azure\"]\nContent.\n"
+                         "ifdef::aws[inline]\nMore.\n")
 
     def test_conditional_inside_csv_table_left_unchanged(self):
         # the verbatim/unsupported-table rejection must cover TABLE_UNSUPPORTED
@@ -1477,6 +1481,99 @@ class TestRejectionPaths(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("verbatim block or an unsupported table", err)
         self.assertEqual(out, input_text)
+
+
+class TestNestedConditionals(unittest.TestCase):
+    """Nested conditionals with DISJOINT properties are supported when the
+       outer is BLOCKS (block-shaped - including several whole list items).
+       The inner's values are composed with the enclosing ones at
+       classification time - several properties are AND in a role, so the
+       composed role expresses the nesting. The outer's processing walk
+       skips the inner's region (it places its own composed marks), so no
+       merging is ever needed. Same-property nesting and nesting inside a
+       non-block outer are rejected at the inner (see TestRejectionPaths)."""
+    CONFIG = ('{"properties": {"product": ["satellite"], '
+              '"otherprops": ["disconnected", "azure", "aws"]}}')
+
+    def test_block_outer_with_inner_item_composed(self):
+        # the real-file shape: a BLOCKS outer covering several whole list
+        # items of a longer list, with an inner conditioning one of them
+        rc, out, err = run_preprocess(
+            input_text=("* Previous item\n"
+                        "ifdef::satellite[]\n"
+                        "* Ensure you have a connected server.\n"
+                        "You can configure ISS.\n"
+                        "ifdef::disconnected[]\n"
+                        "* Air-gapped only item.\n"
+                        "endif::[]\n"
+                        "* If you are installing.\n"
+                        "ISS text.\n"
+                        "endif::[]\n"
+                        "* Next item\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        # the inner's item carries BOTH properties (enclosing pairs first);
+        # the outer slugs only its own items - the inner's region is skipped
+        self.assertEqual(out,
+                         "* Previous item\n"
+                         "* [.product:satellite]#{empty}# Ensure you have a connected server.\n"
+                         "You can configure ISS.\n"
+                         "* [.product:satellite .otherprops:disconnected]#{empty}# Air-gapped only item.\n"
+                         "* [.product:satellite]#{empty}# If you are installing.\n"
+                         "ISS text.\n"
+                         "* Next item\n")
+
+    def test_block_outer_fully_covered_by_inner(self):
+        # the outer's body is ENTIRELY the inner's region (note the blank
+        # after the outer's endif - without it the outer would classify
+        # PARTIAL and the inner would be rejected as nested inside a
+        # non-block conditional): the outer places no mark of its own
+        # (legitimately - the inner's composed values carry its property)
+        # and must not raise the role-placed BUG
+        rc, out, err = run_preprocess(
+            input_text=("Para.\n\n"
+                        "ifdef::satellite[]\n"
+                        "ifdef::disconnected[]\n"
+                        "Nested body.\n"
+                        "endif::[]\n"
+                        "endif::[]\n"
+                        "\nAfter.\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("BUG", err)
+        self.assertEqual(out,
+                         "Para.\n\n"
+                         "[role=\"product:satellite otherprops:disconnected\"]\n"
+                         "Nested body.\n"
+                         "\nAfter.\n")
+
+    def test_non_block_outer_inner_rejected(self):
+        # a PARTIAL outer cannot compose with inner marks: the inner is
+        # rejected and left unchanged; the outer still processes (the
+        # bounded-design verdict - the raw inner stays as a live directive
+        # inside the span, gating at the asciidoctor level)
+        rc, out, err = run_preprocess(
+            input_text=("text before\n"
+                        "ifdef::azure[]\n"
+                        "mid text\n"
+                        "ifdef::aws[]\n"
+                        "more\n"
+                        "endif::[]\n"
+                        "tail\n"
+                        "endif::[]\n"
+                        "after\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("UNSUPPORTED:4-6:Conditional is nested inside a non-block "
+                      "conditional - left unchanged", err)
+        self.assertEqual(out,
+                         "text before\n"
+                         "[.otherprops:azure]#mid text\n"
+                         "ifdef::aws[]\n"
+                         "more\n"
+                         "endif::[]\n"
+                         "tail#\n"
+                         "after\n")
 
 
 class TestCliOptions(unittest.TestCase):

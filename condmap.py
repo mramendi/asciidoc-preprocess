@@ -167,11 +167,13 @@ class ConditionalsMap:
     def _detect_nested(self, start_line: Line, end_line: Line) -> Optional[Set[int]]:
         """Check the body of the conditional (from the RAW line after its
            start marker to the line before its end marker) for conditionals
-           nested inside it. For each nested conditional found, logs an
-           UNSUPPORTED entry and collects the end id of its endif (nested
-           single-line conditionals have no endif to collect).
-           Returns None if nothing is nested, otherwise the set of collected
-           end ids (possibly empty when only single-line nesting was found).
+           nested inside it. Returns None if nothing is nested, otherwise
+           the set of the nested conditionals' endif ids (nested single-line
+           conditionals have no endif to collect; the set may be empty).
+           Purely a detector - it does not log and does not judge: the
+           nested conditionals themselves are scanned and judged (or
+           rejected) in their own iterations, and the cascade pass at the
+           end of _make_map handles anything left raw.
            NOTE: the walk deliberately starts at the raw line after the ifdef,
            NOT at the classification first content line - the skip loops have
            already advanced that past nested markers at the start of the
@@ -188,7 +190,6 @@ class ConditionalsMap:
             if (line.state_stack.top().type == StateType.CONDITIONAL and
                 line.state_stack.top().subtype != StateSubtype.END):
                 found = True
-                self.cond_logger.log(Severity.UNSUPPORTED, line.id, None, "Conditional is nested")
                 if line.state_stack.top().subtype != StateSubtype.SINGLE_LINE:
                     result.add(line.state_stack.top().get("end_line"))
             idx += 1
@@ -240,6 +241,12 @@ class ConditionalsMap:
     def _make_map(self):
         idx = 0
         end_ids_unsupported = set()
+        # endifs of SUPPORTED conditionals whose bodies the scan walked
+        # into (nested case): the endif is re-encountered later in the same
+        # walk and must be skipped silently. Kept separate from
+        # end_ids_unsupported, which serves its original purpose only -
+        # silencing endifs whose ifdef was judged unsupported.
+        end_ids_nested = set()
         while idx < len(self.parsed.lines):
             start_line: Line = self.parsed.lines[idx]
 
@@ -302,6 +309,33 @@ class ConditionalsMap:
                 if condition_values is None:
                     idx+=1
                     continue
+                # nested-support: a single-line conditional inside another
+                # one - same bounded rules as block conditionals (enclosing
+                # must be BLOCKS, properties disjoint), same composition
+                if self.conditionals:
+                    enclosing = [c for c in self.conditionals
+                                 if c.start_id < start_line.id and c.end_id > start_line.id]
+                    if enclosing:
+                        if any(c.type != ConditionalType.BLOCKS for c in enclosing):
+                            self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,
+                                                 "Conditional is nested inside a non-block "
+                                                 "conditional - left unchanged")
+                            idx+=1
+                            continue
+                        my_properties = {prop for prop, _ in condition_values}
+                        enclosing_properties = {prop for c in enclosing for prop, _ in c.values}
+                        if my_properties & enclosing_properties:
+                            shared = ", ".join(sorted(my_properties & enclosing_properties))
+                            self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None,
+                                                 f"Conditional is nested inside a conditional using "
+                                                 f"the same property ({shared}) - roles would compose "
+                                                 f"into OR where nesting means AND - left unchanged")
+                            idx+=1
+                            continue
+                        for c in enclosing:
+                            condition_values = (c.values +
+                                                [p for p in condition_values
+                                                 if p not in c.values])
                 cond = Conditional(type = ConditionalType.SINGLE_LINE,
                                    start_id = start_line.id,
                                    end_id = start_line.id,
@@ -313,13 +347,15 @@ class ConditionalsMap:
                 continue
 
             # if it is an end, we somehow did not see the start, output a warning
-            # ...except if this is the end of an unsupported conditional, just skip it
+            # ...except if this is the end of an unsupported conditional, or of a
+            # supported conditional whose body was walked into (nested case),
+            # just skip it silently
             if top_state.subtype == StateSubtype.END:
-                if not start_line.id in end_ids_unsupported:
+                if not start_line.id in end_ids_unsupported and not start_line.id in end_ids_nested:
                     logger.debug(f"  Unmatched END conditional")
                     self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "endif encountered with no pair")
                 else:
-                    logger.debug(f"  Skipping END of unsupported conditional")
+                    logger.debug(f"  Skipping END of unsupported or nested-outer conditional")
                 idx+=1
                 continue
 
@@ -343,24 +379,47 @@ class ConditionalsMap:
                 idx+=1
                 continue
 
-            # nested-support (branch PoC): compose this conditional's values
-            # with those of any ENCLOSING conditional already classified -
-            # the scan met the outer first and (for allowed nesting) did not
-            # jump over its body, so the outer is in self.conditionals by
-            # now. The composed role expresses the AND of the conditions:
-            # several PROPERTIES are AND in DITA filtering, several values
-            # within one property are OR - which is why same-property
-            # nesting must be rejected in the real implementation (NOT YET
-            # ENFORCED on this branch). Depth 3+ composes naturally: each
-            # enclosing conditional was itself composed when classified.
+            # nested-support: this conditional may be INSIDE another one.
+            # The enclosing conditionals were classified earlier in the
+            # scan (it met them first and did not jump over their bodies),
+            # so they are in self.conditionals. Bounded rules:
+            # - every enclosing conditional must be BLOCKS - only a
+            #   block-shaped outer composes safely with inner marks;
+            # - the properties along the nesting chain must be disjoint:
+            #   several properties are AND in a role, several values of
+            #   one property are OR, so same-property nesting would
+            #   compose into OR where AND is meant;
+            # - otherwise the values are COMPOSED with the enclosing
+            #   ones (enclosing first), expressing the AND of the
+            #   conditions. Depth 3+ composes naturally: each enclosing
+            #   conditional was itself composed when classified.
             my_end_id = top_state.get("end_line")
             if my_end_id is not None and my_end_id != -1:
-                for enclosing in self.conditionals:
-                    if (enclosing.start_id < start_line.id and
-                            enclosing.end_id > my_end_id):
-                        condition_values = (enclosing.values +
+                enclosing = [c for c in self.conditionals
+                             if c.start_id < start_line.id and c.end_id > my_end_id]
+                if enclosing:
+                    if any(c.type != ConditionalType.BLOCKS for c in enclosing):
+                        self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, my_end_id,
+                                             "Conditional is nested inside a non-block "
+                                             "conditional - left unchanged")
+                        end_ids_unsupported.add(my_end_id)
+                        idx = self.parsed.index(self.parsed.line_by_id(my_end_id)) + 1
+                        continue
+                    my_properties = {prop for prop, _ in condition_values}
+                    enclosing_properties = {prop for c in enclosing for prop, _ in c.values}
+                    if my_properties & enclosing_properties:
+                        shared = ", ".join(sorted(my_properties & enclosing_properties))
+                        self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, my_end_id,
+                                             f"Conditional is nested inside a conditional using "
+                                             f"the same property ({shared}) - roles would compose "
+                                             f"into OR where nesting means AND - left unchanged")
+                        end_ids_unsupported.add(my_end_id)
+                        idx = self.parsed.index(self.parsed.line_by_id(my_end_id)) + 1
+                        continue
+                    for c in enclosing:
+                        condition_values = (c.values +
                                             [p for p in condition_values
-                                             if p not in enclosing.values])
+                                             if p not in c.values])
 
 
 
@@ -633,7 +692,7 @@ class ConditionalsMap:
                             logger.debug(f"line {start_line.id}: ends at table end")
 
 
-                if is_supported: 
+                if is_supported:
                     logger.debug(f"  Classified as TABLE_ROWS: lines {start_line.id}-{end_line_id}")
                     cond = Conditional(type = ConditionalType.TABLE_ROWS,
                                         start_id = start_line.id,
@@ -642,7 +701,15 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    idx = self.parsed.index(end_line)+1
+                    if nested_end_ids is not None:
+                        # nested-support: walk into the body so the inner
+                        # conditionals are reached and rejected there (the
+                        # enclosing-type check in their own iterations);
+                        # this conditional itself still processes
+                        end_ids_nested.add(end_line_id)
+                        idx += 1
+                    else:
+                        idx = self.parsed.index(end_line)+1
                     continue
                 else:
                     self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "Conditional in a table that does not contain only whole rows")
@@ -690,7 +757,14 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    idx = self.parsed.index(end_line)+1
+                    if nested_end_ids is not None:
+                        # nested-support: walk into the body so the inner
+                        # conditionals are reached and rejected there; this
+                        # conditional itself still processes
+                        end_ids_nested.add(end_line_id)
+                        idx += 1
+                    else:
+                        idx = self.parsed.index(end_line)+1
                     continue
                  else:
                     self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "Conditional starts mid-paragraph/list item and includes several items")
@@ -740,7 +814,14 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    idx = self.parsed.index(end_line)+1
+                    if nested_end_ids is not None:
+                        # nested-support: walk into the body so the inner
+                        # conditionals are reached and rejected there; this
+                        # conditional itself still processes
+                        end_ids_nested.add(end_line_id)
+                        idx += 1
+                    else:
+                        idx = self.parsed.index(end_line)+1
                     continue
                 # we do have a partial start of list item - work out if there are grouped versions
                 # a group must have strictly no lines in between conditionals
@@ -799,7 +880,14 @@ class ConditionalsMap:
                     first_content_id = first_line.id,
                     last_content_id = last_non_blank_line.id)
                 self.conditionals.append(cond)
-                idx = self.parsed.index(end_line)+1
+                if nested_end_ids is not None:
+                    # nested-support: walk into the body so the inner
+                    # conditionals are reached and rejected there; this
+                    # conditional itself still processes
+                    end_ids_nested.add(end_line_id)
+                    idx += 1
+                else:
+                    idx = self.parsed.index(end_line)+1
                 continue
 
             # At this point we should be at the start of a block/paragraph/list item
@@ -938,16 +1026,18 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    if nested_end_ids is not None:
-                        # nested-support (branch PoC): do not jump past the
-                        # body - walk into it so the inner conditionals get
-                        # their own classification pass. Silence this
-                        # conditional's own endif for the re-encounter (the
-                        # set is only consulted to skip END lines quietly).
-                        end_ids_unsupported.add(end_line_id)
-                        idx += 1
-                    else:
-                        idx = self.parsed.index(end_line)+1
+                    # nested-support: a BLOCKS outer does not jump past its
+                    # body - the scan walks into it, so any inner
+                    # conditionals get their own classification iterations
+                    # (processed normally, with composed values). The
+                    # outer's own endif is re-encountered later in the walk
+                    # and silenced via end_ids_nested (NOT
+                    # end_ids_unsupported, which keeps its original meaning).
+                    # Walking the body line by line is behaviorally identical
+                    # to jumping when there is no nesting - non-conditional
+                    # lines are skipped by the cheap top-state check.
+                    end_ids_nested.add(end_line_id)
+                    idx += 1
                     continue
 
             # the boundary is broken at the end, while we have a clean start at the start
@@ -966,7 +1056,14 @@ class ConditionalsMap:
                             first_content_id = first_line.id,
                             last_content_id = last_non_blank_line.id)
                         self.conditionals.append(cond)
-                        idx = self.parsed.index(end_line)+1
+                        if nested_end_ids is not None:
+                            # nested-support: walk into the body so the inner
+                            # conditionals are reached and rejected there;
+                            # this conditional itself still processes
+                            end_ids_nested.add(end_line_id)
+                            idx += 1
+                        else:
+                            idx = self.parsed.index(end_line)+1
                         continue       
 
             # if we reach this place, the conditional is not supported
