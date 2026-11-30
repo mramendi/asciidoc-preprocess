@@ -251,6 +251,25 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
             current_line = first_line
             block_attributes_set = False # flag that we used an existing block attributes line
             while current_line and (current_line.id != cond.end_id): # we process until we hit the endif
+                # nested-support (branch PoC): skip the regions of nested
+                # inner conditionals. They place their own marks, with values
+                # composed from this conditional's (see the composition in
+                # classification), so this walk must not touch them - that is
+                # the whole trick: no merging, just not walking there.
+                inner_cond = None
+                for cand in cond_map.conditionals:
+                    if (cand is not cond and
+                            cond.start_id < cand.start_id and cand.end_id < cond.end_id and
+                            cand.start_id <= current_line.id <= cand.end_id):
+                        inner_cond = cand
+                        break
+                if inner_cond is not None:
+                    # jump to the line after the inner's endif; it cannot
+                    # overshoot this conditional's endif (the inner is
+                    # strictly inside) and cannot be None (at least this
+                    # conditional's own endif follows)
+                    current_line = parsed.next_line(parsed.line_by_id(inner_cond.end_id))
+                    continue
                 current_line_top_state = current_line.state_stack.top()
                 if ((current_line_top_state.type, current_line_top_state.subtype) ==
                     (StateType.BLOCK_PREFIX, StateSubtype.BLOCK_ATTRIBUTES)):
