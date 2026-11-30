@@ -85,8 +85,30 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
 
     def check_role_placed(cond: Conditional):
         """Log a BUG if no role was placed for this (non-empty role set)
-           conditional since the flag was last lowered (see _role_placed)."""
+           conditional since the flag was last lowered (see _role_placed).
+           Nested exemption: an outer conditional whose ENTIRE body is
+           covered by inner conditionals places no mark of its own
+           legitimately - every classified inner inside a processed outer
+           carries the outer's pairs in its composed values, so the content
+           is conditioned either way."""
         if not _role_placed:
+            inner_ranges = [(c.start_id, c.end_id) for c in cond_map.conditionals
+                            if c is not cond and cond.start_id < c.start_id and c.end_id < cond.end_id]
+            if inner_ranges:
+                line = parsed.next_line(parsed.line_by_id(cond.start_id))
+                all_covered = True
+                while line and line.id != cond.end_id:
+                    top = line.state_stack.top()
+                    if (line.content.strip() != "" and
+                            top.type not in [StateType.CONDITIONAL,
+                                             StateType.LINE_COMMENT,
+                                             StateType.ATTRIBUTE_DEFINITION] and
+                            not any(s <= line.id <= e for s, e in inner_ranges)):
+                        all_covered = False
+                        break
+                    line = parsed.next_line(line)
+                if all_covered:
+                    return
             cond_map.cond_logger.log(Severity.BUG, cond.start_id, cond.end_id,
                                      "conditional removed but no role was placed - content became unconditional")
 
