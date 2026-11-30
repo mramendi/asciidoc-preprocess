@@ -343,6 +343,25 @@ class ConditionalsMap:
                 idx+=1
                 continue
 
+            # nested-support (branch PoC): compose this conditional's values
+            # with those of any ENCLOSING conditional already classified -
+            # the scan met the outer first and (for allowed nesting) did not
+            # jump over its body, so the outer is in self.conditionals by
+            # now. The composed role expresses the AND of the conditions:
+            # several PROPERTIES are AND in DITA filtering, several values
+            # within one property are OR - which is why same-property
+            # nesting must be rejected in the real implementation (NOT YET
+            # ENFORCED on this branch). Depth 3+ composes naturally: each
+            # enclosing conditional was itself composed when classified.
+            my_end_id = top_state.get("end_line")
+            if my_end_id is not None and my_end_id != -1:
+                for enclosing in self.conditionals:
+                    if (enclosing.start_id < start_line.id and
+                            enclosing.end_id > my_end_id):
+                        condition_values = (enclosing.values +
+                                            [p for p in condition_values
+                                             if p not in enclosing.values])
+
 
 
             # subtype is START at this point, so an end line should be present
@@ -524,24 +543,28 @@ class ConditionalsMap:
             last_line_top_state = self.parsed.previous_content_line(
                 last_line, skip_blank=False, skip_comment_blocks=False).state_stack.top()
 
-            # nested conditionals are unsupported: if any conditional starts
-            # inside this one's body, leave the outer completely unchanged.
-            # Processing it anyway would place the role line inside the
-            # surviving inner conditional (or worse); the earlier design only
-            # warned and processed regardless, which was never useful.
+            # nested conditionals (branch PoC): nesting is now ALLOWED - the
+            # scan does not reject the outer, and the BLOCKS branch below
+            # does not jump past the body, so the walk continues into it and
+            # the inner gets its own classification iteration (with composed
+            # values, see the composition after _resolve_values). The scan
+            # loop carries no outer-state across iterations: each
+            # conditional's classification reads only its own region's line
+            # states, which were fixed by the parser before this scan ran.
+            # The outer's endif is then re-encountered by the scan and must
+            # be skipped silently (done via end_ids_unsupported in the
+            # BLOCKS branch).
+            # NOT YET ENFORCED on this branch (see the branch notes):
+            # - the outer must classify as BLOCKS (other types with nesting
+            #   still jump past the body, leaving an unclassified inner
+            #   inside a processed outer - dangerous);
+            # - the properties along the nesting chain must be disjoint
+            #   (same-property nesting reads as OR in a role, but nested
+            #   ifdef means AND);
+            # - an inner that ends up unsupported must cascade: leave the
+            #   outer unchanged too, or raw directives survive inside a
+            #   marked region.
             nested_end_ids = self._detect_nested(start_line, end_line)
-            if nested_end_ids is not None:
-                self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, end_line_id,
-                                     "Conditional is nested - outer conditional left unchanged")
-                # keep end_ids_unsupported fully accurate: this conditional's
-                # own end plus the ends of the nested ones. With the jump
-                # below the scan never reaches these endif lines, so the set
-                # is not strictly needed here - but we cannot fully verify
-                # that for every path, and an accurate set is cheap insurance
-                end_ids_unsupported.add(end_line_id)
-                end_ids_unsupported |= nested_end_ids
-                idx = self.parsed.index(end_line)+1
-                continue
 
             # find the last non-blank CONTENT line, skipping blank lines, line
             # comments, attribute entries and comment blocks - important for
@@ -915,7 +938,16 @@ class ConditionalsMap:
                                         first_content_id = first_line.id,
                                         last_content_id = last_non_blank_line.id)
                     self.conditionals.append(cond)
-                    idx = self.parsed.index(end_line)+1
+                    if nested_end_ids is not None:
+                        # nested-support (branch PoC): do not jump past the
+                        # body - walk into it so the inner conditionals get
+                        # their own classification pass. Silence this
+                        # conditional's own endif for the re-encounter (the
+                        # set is only consulted to skip END lines quietly).
+                        end_ids_unsupported.add(end_line_id)
+                        idx += 1
+                    else:
+                        idx = self.parsed.index(end_line)+1
                     continue
 
             # the boundary is broken at the end, while we have a clean start at the start
