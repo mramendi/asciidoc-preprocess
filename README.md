@@ -332,7 +332,9 @@ For files with `:_mod-docs-content-type: PROCEDURE`, conditionals **cannot conta
 
 - **Fixed procedure block titles**: `.Prerequisites`, `.Procedure`, `.Verification`, `.Results`, `.Troubleshooting`, `.Next steps`, `.Additional resources`
 
-These titles must remain outside conditionals as they define the procedure structure.
+These titles define the procedure structure, so they may only be conditioned as **entire sections**: a conditional that starts at a fixed title and whose next content line after the `endif` is another fixed title (or the end of the file) is accepted and processed silently. Anything that cuts a fixed section, or covers a fixed title only partially, is rejected and left unchanged.
+
+**Note:** conditioning an entire fixed section is a per-build all-or-nothing choice. If a module contains *two* alternatives for the same fixed section (for example, `.Prerequisites` for variant A and `.Prerequisites` for variant B in two separate conditionals), the script will not catch it — each wrap looks complete on its own — but the duplicated fixed sections can break conversion. Check for this pattern manually.
 
 ### Restrictions for All Modules
 

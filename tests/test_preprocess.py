@@ -1217,12 +1217,71 @@ class TestModuleRestrictions(unittest.TestCase):
         self.assertIn("conditional includes a short description", err)
         self.assertEqual(out, input_text)
 
-    def test_fixed_procedure_header_rejected(self):
+    # fixed procedure block titles: a conditional MAY contain them when it
+    # wraps ENTIRE fixed sections. Sufficient check (fixed titles delimit
+    # the fixed sections): the conditional's first content line is a fixed
+    # title, and the next content line after the endif is EOF or another
+    # fixed title - any cut can only manifest as non-title content after
+    # the endif. Accepted wraps are processed silently.
+
+    def test_fixed_procedure_header_whole_section_accepted(self):
+        # .Prerequisites with its full list, .Procedure following: the
+        # entire fixed section is conditioned (found on a real module)
+        input_text = (":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
+                      "Intro.\n\nifdef::azure[]\n.Prerequisites\n* item one\n"
+                      "* item two\nendif::[]\n\n.Procedure\n. Step\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
+                         "Intro.\n\n[role=\"otherprops:azure\"]\n.Prerequisites\n* item one\n"
+                         "* item two\n\n.Procedure\n. Step\n")
+
+    def test_fixed_procedure_header_to_eof_accepted(self):
+        # the section runs to the end of the file: also a complete wrap
         input_text = (":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
                       "Intro.\n\nifdef::azure[]\n.Prerequisites\n* item one\nendif::[]\n")
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
-        self.assertEqual(rc, 0)
-        self.assertIn("fixed procedure header: .Prerequisites", err)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
+                         "Intro.\n\n[role=\"otherprops:azure\"]\n.Prerequisites\n* item one\n")
+
+    def test_whole_multiple_fixed_sections_accepted(self):
+        # two complete fixed sections in one conditional: each gets its
+        # role line (titles delimit them, both are fully inside)
+        input_text = (":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
+                      "ifdef::azure[]\n.Prerequisites\n* item\n\n.Procedure\n"
+                      ". Step one\n. Step two\nendif::[]\n\n.Verification\nv\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
+                         "[role=\"otherprops:azure\"]\n.Prerequisites\n* item\n\n"
+                         "[role=\"otherprops:azure\"]\n.Procedure\n"
+                         ". Step one\n. Step two\n\n.Verification\nv\n")
+
+    def test_fixed_procedure_header_cut_rejected(self):
+        # the list continues after the endif: the section is cut
+        input_text = (":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
+                      "Intro.\n\nifdef::azure[]\n.Prerequisites\n* item one\n"
+                      "endif::[]\n* item two\n\n.Procedure\n. Step\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("fixed procedure header (.Prerequisites) but does not wrap "
+                      "entire fixed sections", err)
+        self.assertEqual(out, input_text)
+
+    def test_fixed_procedure_header_mid_conditional_rejected(self):
+        # the conditional starts inside section content and only later
+        # covers .Procedure: the fixed header is not at the wrap start
+        input_text = (":_mod-docs-content-type: PROCEDURE\n\n= Proc module\n\n"
+                      "Intro.\n\nifdef::azure[]\nSome text\n\n.Procedure\n"
+                      ". Step\nendif::[]\n\n.Verification\nv\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("fixed procedure header (.Procedure) but does not wrap "
+                      "entire fixed sections", err)
         self.assertEqual(out, input_text)
 
     def test_procedure_header_restriction_is_module_specific(self):

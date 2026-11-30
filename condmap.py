@@ -12,6 +12,23 @@ from condlogger import CondLogger, Severity
 
 logger = logging.getLogger(__name__)
 
+# Fixed procedure block titles (Red Hat modular-docs conventions). These
+# define the structure of a PROCEDURE module, so a conditional may contain
+# them ONLY when it wraps entire fixed sections - see the check in the
+# BLOCKS classification walk. Stored normalized (stripped, dot-stripped,
+# lowercased); NOT enforced outside PROCEDURE modules.
+PROCEDURE_FIXED_TITLES = frozenset([
+    "prerequisites", "prerequisite", "procedure", "verification",
+    "results", "result", "troubleshooting", "troubleshooting steps",
+    "troubleshooting step", "next steps", "next step", "additional resources",
+])
+
+
+def _is_fixed_procedure_title(text: str) -> bool:
+    """Whether a block title line's text is one of the fixed procedure
+       titles (compared normalized)."""
+    return text.strip().strip(".").lower() in PROCEDURE_FIXED_TITLES
+
 class ConditionalType(Enum):
     """ types of conditionals
         note absence of INVALID - invalid conditionals are just not processed"""
@@ -794,6 +811,8 @@ class ConditionalsMap:
                 end_idx = self.parsed.index(end_line)
                 check_idx = start_idx
                 failout = False
+                fixed_header_found = False
+                fixed_header_text = None
                 section_level = -2 # -2 not yet detected, -1 not a section, otherwise level
                 while check_idx <= end_idx:
                     line = self.parsed.lines[check_idx]
@@ -843,15 +862,43 @@ class ConditionalsMap:
                                 failout = True
                                 self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, end_line_id, "conditional includes a short description")
                         if line.state_stack.top().subtype == StateSubtype.BLOCK_TITLE and self.parsed.is_procedure:
-                            # check for disallowed fixed block titles in a procedure
-                            block_title_lower = line.content.strip().strip(".").lower()
-                            if block_title_lower in ["prerequisites","prerequisite","procedure", "verification",
-                                                     "results","result","troubleshooting","troubleshooting steps",
-                                                     "troubleshooting step","next steps", "next step","additional resources"]:
-                                failout = True
-                                self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, end_line_id, f"conditional includes a fixed procedure header: {line.content.strip()}")
+                            # fixed block titles in a procedure: record for the
+                            # entire-section check below the walk (a conditional
+                            # MAY contain them when it wraps entire fixed
+                            # sections)
+                            if _is_fixed_procedure_title(line.content):
+                                fixed_header_found = True
+                                if fixed_header_text is None:
+                                    fixed_header_text = line.content.strip()
 
                     check_idx += 1
+
+                # a fixed procedure header is inside the conditional: only
+                # entire fixed sections may be conditioned. Sufficient check
+                # (fixed titles delimit the fixed sections): the conditional's
+                # FIRST content line is a fixed title (nothing of that section
+                # is left before the wrap), and the next content line after
+                # the endif is EOF or another fixed title (nothing of the last
+                # section inside dangles past the endif). Any cut can only
+                # manifest as non-title content after the endif. Accepted
+                # wraps are processed silently - the shape is fully supported.
+                if fixed_header_found:
+                    first_content = self.parsed.next_content_line(start_line)
+                    first_is_fixed_title = (first_content is not None and
+                                            first_content.state_stack.top().type == StateType.BLOCK_PREFIX and
+                                            first_content.state_stack.top().subtype == StateSubtype.BLOCK_TITLE and
+                                            _is_fixed_procedure_title(first_content.content))
+                    # next_line is the next content line strictly after the
+                    # endif, already computed for the boundary checks above
+                    next_is_fixed_title_or_eof = (next_line is None or (
+                            next_line.state_stack.top().type == StateType.BLOCK_PREFIX and
+                            next_line.state_stack.top().subtype == StateSubtype.BLOCK_TITLE and
+                            _is_fixed_procedure_title(next_line.content)))
+                    if not (first_is_fixed_title and next_is_fixed_title_or_eof):
+                        failout = True
+                        self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, end_line_id,
+                                             f"conditional includes a fixed procedure header "
+                                             f"({fixed_header_text}) but does not wrap entire fixed sections")
 
 
                 if failout:
