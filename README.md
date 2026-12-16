@@ -310,7 +310,7 @@ This is a work in progress. Some use cases that could in principle be supported 
 
 The following patterns will generate errors and be left unchanged in the output:
 
-- **Nested conditionals**: Conditionals inside other conditionals
+- **Nested conditionals**: Conditionals inside other conditionals. Not currently supported on this branch; the experimental `nested-support` branch implements bounded support (a block-shaped outer with an inner on a different property — the inner's role is composed with the outer's, several properties being AND in DITA filtering). See `CODE-NESTED.md` on that branch for the design and its limits
 - **Conditionals in verbatim blocks**: Any conditionals inside listing blocks, literal blocks, or other verbatim content
 - **Conditionals crossing block boundaries**: Conditionals that start inside one delimited block and end in another
 - **Conditionals in tables**: 
