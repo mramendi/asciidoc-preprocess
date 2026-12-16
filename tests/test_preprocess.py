@@ -2044,6 +2044,88 @@ class TestMultiSpaceAfterListMarker(unittest.TestCase):
                          "* [.otherprops:a]#{empty}# Do A\n* plain step\n")
 
 
+class TestRoleLineListSeparation(unittest.TestCase):
+    """A role line placed directly after list-item content (no blank line)
+       is swallowed as a continuation of the item - the whole marked block
+       nests INSIDE the step, and DITAVAL parent-exclusion then drops it
+       together with its parent (found in a live conversion: two adjacent
+       sibling conditionals, one wrapping a bullet with continuation lines,
+       the next wrapping a whole enumerated list - the branch lost its own
+       instructions). The role line is now separated from preceding
+       list-item content by a blank line (verified against asciidoctor: the
+       role-marked list renders as a sibling top-level block)."""
+    CONFIG = '{"properties": {"otherprops": ["connected", "disconnected"]}}'
+
+    def test_role_line_after_item_content_gets_blank(self):
+        # the live-conversion shape: adjacent conditionals, no blank between
+        rc, out, err = run_preprocess(
+            input_text=(".Procedure\n"
+                        "ifdef::connected[]\n"
+                        "* Export your manifest from the Cloud.\n"
+                        "For more information, see the docs.\n"
+                        "endif::[]\n"
+                        "ifdef::disconnected[]\n"
+                        ". Export your manifest from the Portal.\n"
+                        "You will use the same manifest.\n"
+                        "endif::[]\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ".Procedure\n"
+                         "* [.otherprops:connected]#{empty}# Export your manifest from the Cloud.\n"
+                         "For more information, see the docs.\n"
+                         "\n"
+                         "[role=\"otherprops:disconnected\"]\n"
+                         ". Export your manifest from the Portal.\n"
+                         "You will use the same manifest.\n")
+
+    def test_role_line_after_surviving_blank_unchanged(self):
+        # when the source already separates, no extra blank is inserted
+        rc, out, err = run_preprocess(
+            input_text=(".Procedure\n"
+                        "ifdef::connected[]\n"
+                        "* Export your manifest from the Cloud.\n"
+                        "For more information, see the docs.\n"
+                        "endif::[]\n"
+                        "\n"
+                        "ifdef::disconnected[]\n"
+                        ". Export your manifest from the Portal.\n"
+                        "endif::[]\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ".Procedure\n"
+                         "* [.otherprops:connected]#{empty}# Export your manifest from the Cloud.\n"
+                         "For more information, see the docs.\n"
+                         "\n"
+                         "[role=\"otherprops:disconnected\"]\n"
+                         ". Export your manifest from the Portal.\n")
+
+    def test_comment_between_does_not_break_the_check(self):
+        # comments are transparent to the continuation, so the blank is
+        # inserted after them, right before the role line
+        rc, out, err = run_preprocess(
+            input_text=(".Procedure\n"
+                        "ifdef::connected[]\n"
+                        "* Export your manifest from the Cloud.\n"
+                        "For more information, see the docs.\n"
+                        "endif::[]\n"
+                        "// note\n"
+                        "ifdef::disconnected[]\n"
+                        ". Export your manifest from the Portal.\n"
+                        "endif::[]\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out,
+                         ".Procedure\n"
+                         "* [.otherprops:connected]#{empty}# Export your manifest from the Cloud.\n"
+                         "For more information, see the docs.\n"
+                         "// note\n"
+                         "\n"
+                         "[role=\"otherprops:disconnected\"]\n"
+                         ". Export your manifest from the Portal.\n")
+
+
 class TestRoleMergeIntoAttributes(unittest.TestCase):
     """Regression tests: merging the role into an existing block attributes
        line blindly appended ',role="..."]', which destroyed anchors

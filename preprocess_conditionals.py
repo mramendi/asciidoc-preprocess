@@ -58,6 +58,31 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                     return True
         return False
 
+    def place_role_line(current_line: Line, role_text: str):
+        """Insert a role line above current_line, separated from preceding
+           list-item content by a blank line when needed. A block attributes
+           line placed directly after list-item content (no blank) is
+           swallowed as a continuation of the item - the whole marked block
+           then nests INSIDE the step, and DITAVAL parent-exclusion drops it
+           together with its parent (found in a live conversion: a branch
+           lost its own instructions). Transparent lines between the item
+           text and here (conditional markers, removed later; comments;
+           attribute entries) do not break the continuation, so the walk
+           skips them; a blank line, a + joiner (which continues the item
+           deliberately), or any non-list content already separates, and
+           nothing is inserted."""
+        prev = parsed.previous_line(current_line)
+        while prev and prev.state_stack.top().type in [StateType.CONDITIONAL,
+                                                       StateType.LINE_COMMENT,
+                                                       StateType.ATTRIBUTE_DEFINITION]:
+            prev = parsed.previous_line(prev)
+        if (prev and prev.content.strip() != "" and
+                prev.state_stack.top_by_type(StateType.LIST_ITEM) is not None and
+                not (prev.state_stack.top().type == StateType.LIST_ITEM and
+                     prev.state_stack.top().subtype == StateSubtype.JOINER)):
+            parsed.create_line_before(current_line, "")
+        parsed.create_line_before(current_line, role_text)
+
     def check_role_placed(cond: Conditional):
         """Log a BUG if no role was placed for this (non-empty role set)
            conditional since the flag was last lowered (see _role_placed)."""
@@ -268,14 +293,14 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                     # for a block title: set block attributes if not present,
                     # also assume attributes carry over to block below
                     if not block_attributes_set:
-                        parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
+                        place_role_line(current_line, "["+attroles(cond.values)+"]")
                     block_attributes_set = True
                 elif ((current_line_top_state.type, current_line_top_state.subtype) ==
                     (StateType.PARAGRAPH, StateSubtype.FIRST_LINE)):
                     logger.debug(f"    Line {current_line.id}: PARAGRAPH start - creating attributes if needed")
                     # start of paragraph - set block attributes if not present, consume block attributes
                     if not block_attributes_set:
-                        parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
+                        place_role_line(current_line, "["+attroles(cond.values)+"]")
                     block_attributes_set = False
                 elif ((current_line_top_state.type, current_line_top_state.subtype) ==
                     (StateType.DELIMITED_BLOCK, StateSubtype.START)):
@@ -285,7 +310,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                     # then (in all cases) jump after the end of the block
                     if current_line_top_state.get("delimiter")[0] != "/":
                         if not block_attributes_set:
-                            parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
+                            place_role_line(current_line, "["+attroles(cond.values)+"]")
                         block_attributes_set = False
                     block_end_line_id = current_line_top_state.get("block_end_line")
                     if not block_end_line_id:
@@ -391,7 +416,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                             logger.debug(f"      Entire list is conditioned - creating block attributes and jumping over list")
                             # set block attributes if not present, consume block attributes
                             if not block_attributes_set:
-                                parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
+                                place_role_line(current_line, "["+attroles(cond.values)+"]")
                             block_attributes_set = False
                             current_line = line_after_list
                             continue
@@ -433,7 +458,7 @@ def process_conditionals(parsed: Parsed, cond_map: ConditionalsMap):
                     # asciidoctor keep only the last one, dropping the merged
                     # roles ('foo' lost with two lines, verified)
                     if not block_attributes_set:
-                        parsed.create_line_before(current_line, "["+attroles(cond.values)+"]")
+                        place_role_line(current_line, "["+attroles(cond.values)+"]")
                     # the attributes were consumed by the section - reset for
                     # the content after the section jump, so that a second
                     # section later in the same conditional gets its own role
