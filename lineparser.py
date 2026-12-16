@@ -770,13 +770,19 @@ class Parsed:
             line.state_stack.copy(starting_state_stack)
             return starting_state_stack
 
-        # Continuation marker (+) - only valid in list item context
-        # NOT valid if the list item is terminated
-        # However if there was a delimited block in the list item, a + is valid after it
-        # That is what the JOINED_DELIMITED_BLOCK state is for
+        # Continuation marker (+) - only valid in list item context.
+        # A blank line before the + is fine and changes nothing (verified
+        # against asciidoctor 2.0.26: renders with zero, one or two blanks
+        # before the + are byte-identical): the blank only flips the item's
+        # subtype to TERMINATED - a PENDING termination, consumed only by a
+        # real content line (the terminate-all-lists path below). The state
+        # is still the same list item with its identity params intact, so a
+        # + simply cancels the pending termination and continues the item.
+        # The JOINED_DELIMITED_BLOCK subtype needs no special case anymore:
+        # every list-item substate is joinable except when the + itself is
+        # not in list item context at all.
         if clean_text == "+":
-            if (starting_state_stack.top().type == StateType.LIST_ITEM and 
-                starting_state_stack.top().subtype != StateSubtype.TERMINATED):
+            if starting_state_stack.top().type == StateType.LIST_ITEM:
                 # Warn if we're already in a joined state
                 if starting_state_stack.top().subtype == StateSubtype.JOINED_FIRST_LINE:
                     self.cond_logger.log(Severity.FORMAT, line.id, None, "+ continuation marker immediately after another +")

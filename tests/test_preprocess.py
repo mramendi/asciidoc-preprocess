@@ -1546,6 +1546,64 @@ class TestParserEdgeWarnings(unittest.TestCase):
         self.assertIn("single + is not a valid joiner", err)
         self.assertEqual(out, input_text)
 
+    # a + after a blank line is a VALID joiner: asciidoctor renders zero,
+    # one or two blanks before the + byte-identically (verified), because
+    # the blank only flips the item to TERMINATED - a pending termination
+    # consumed by a content line, never by a +. The parser used to reject
+    # it ("single + is not a valid joiner"), and the runaway paragraph
+    # then swallowed every following step - found on a real production
+    # module where six FORMAT entries and all subsequent steps mis-parsed.
+
+    def test_joiner_after_blank_after_block(self):
+        # the real-file shape: blank between the block close and the +
+        input_text = (". Step one\n"
+                      "+\n"
+                      "----\nblock\n----\n"
+                      "\n"
+                      "+\n"
+                      "Joined para\n"
+                      "ifdef::azure[]\n"
+                      ". Optional: conditioned step\n"
+                      "endif::[]\n"
+                      ". Last step\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("not a valid joiner", err)
+        # the step after the blank-joiner region classifies as a list item
+        # (before the fix it was swallowed into the runaway paragraph)
+        self.assertEqual(out,
+                         ". Step one\n"
+                         "+\n"
+                         "----\nblock\n----\n"
+                         "\n"
+                         "+\n"
+                         "Joined para\n"
+                         ". [.otherprops:azure]#{empty}# Optional: conditioned step\n"
+                         ". Last step\n")
+
+    def test_joiner_after_blank_after_plain_text(self):
+        # same rule with no block involved, and a step conditional after
+        input_text = (". Step one\n"
+                      "step text\n"
+                      "\n"
+                      "+\n"
+                      "Joined para\n"
+                      "\n"
+                      "ifdef::azure[]\n"
+                      ". Next conditioned step\n"
+                      "endif::[]\n")
+        rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("not a valid joiner", err)
+        self.assertEqual(out,
+                         ". Step one\n"
+                         "step text\n"
+                         "\n"
+                         "+\n"
+                         "Joined para\n"
+                         "\n"
+                         ". [.otherprops:azure]#{empty}# Next conditioned step\n")
+
     def test_plus_immediately_after_plus(self):
         input_text = "* item\n+\n+\njoined\n"
         rc, out, err = run_preprocess(input_text=input_text, config_json=self.CONFIG)
