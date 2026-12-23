@@ -254,7 +254,10 @@ class ConditionalsMap:
 
             top_state = start_line.state_stack.top()
             if top_state.type != StateType.CONDITIONAL:
-                # the line is not a conditional marker and we are outside any conditional markers
+                # not a conditional marker line: step past it one line at a
+                # time. The scan may be INSIDE a conditional's body here -
+                # walking through bodies (not jumping) is what lets nested
+                # conditionals get their own classification iterations.
                 idx+=1
                 continue
 
