@@ -397,6 +397,11 @@ class ConditionalsMap:
             #   conditions. Depth 3+ composes naturally: each enclosing
             #   conditional was itself composed when classified.
             my_end_id = top_state.get("end_line")
+            # a None/-1 end (unmatched ifdef) is rejected just below as
+            # FORMAT "no endif"; this guard only keeps the containment
+            # lookup from running first - with -1 it would match every
+            # earlier conditional as enclosing and log bogus nested
+            # entries ahead of the real rejection
             if my_end_id is not None and my_end_id != -1:
                 enclosing = [c for c in self.conditionals
                              if c.start_id < start_line.id and c.end_id > my_end_id]
