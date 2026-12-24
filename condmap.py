@@ -242,8 +242,14 @@ class ConditionalsMap:
         idx = 0
         end_ids_unsupported = set()
         # endifs of SUPPORTED conditionals whose bodies the scan walked
-        # into (nested case): the endif is re-encountered later in the same
-        # walk and must be skipped silently. Kept separate from
+        # into. NOTE: despite the name, the entries are the ENCLOSING
+        # (outer) conditionals' endifs, not the nested inners' - every
+        # walk-in path registers its own endif here in the same breath as
+        # the walk-in decision (inners are either jumped past, or walked
+        # into and registered, by their own iterations). The name refers
+        # to the FEATURE that creates the entries, not to whose endifs
+        # they are. Each registered endif is re-encountered later in the
+        # same walk and must be skipped silently. Kept separate from
         # end_ids_unsupported, which serves its original purpose only -
         # silencing endifs whose ifdef was judged unsupported.
         end_ids_nested = set()
