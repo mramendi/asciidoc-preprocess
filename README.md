@@ -78,6 +78,7 @@ The full semantics of both formats are specified in `conditionals-config.md`. Wi
 - **Inline Mode**: Wraps inline text spans with `[.otherprops:value]#text#` for partial-paragraph conditionals (the `ifdef`/`endif` directives must be on their own lines, between the lines of the paragraph)
 - **List Items**: Individual list items get inline markers like `* [.otherprops:value]#{empty}# Item text`
 - **Joint List Item Groups**: Handles the pattern where multiple conditional list items share a common continuation marker (`+`)
+- **Nested Conditionals** (restricted): An inner conditional inside a block-shaped outer (BLOCKS — including one covering several whole list items) is supported when the inner uses a **different property**: the inner's role is composed with the outer's (`role="product:a otherprops:b"` — several properties are AND in DITA filtering), and the outer does not mark the inner's region. The full mechanics are documented in `CODE-NESTED.md`
 - **Tables**: Allows conditionalizing entire rows in PSV tables
 - **Sections**: Supports conditionalizing complete sections (but not module title or partial sections)
 - **Single-Line Conditionals**: `ifdef::attr[content]` (content inside the brackets, no `endif`) is rewritten to `[.otherprops:value]#content#`; warned as discouraged. Only *inline* content works: block-level content in the brackets (a list item, section header, delimiter, table, and so on) is unsupported and left unchanged.
@@ -310,7 +311,7 @@ This is a work in progress. Some use cases that could in principle be supported 
 
 The following patterns will generate errors and be left unchanged in the output:
 
-- **Nested conditionals, restricted cases**: Nesting is *supported* when the outer conditional is block-shaped (BLOCKS — including one covering several whole list items) and the inner references a **different property**: the inner's role is composed with the outer's (`role="product:a otherprops:b"` — several properties are AND in DITA filtering), and the outer simply does not mark the inner's region. Nesting is rejected, with the inner left unchanged, when the outer is not block-shaped, or when both conditionals use the same property (a role with two values of one property is OR, but nesting means AND). The full mechanics are documented in `CODE-NESTED.md`
+- **Nested conditionals, rejected cases**: Nesting is rejected, with the inner conditional left unchanged, when the outer is not block-shaped, or when both conditionals use the same property — a role with two values of one property is OR in DITA filtering, but nested ifdef means AND, so it is inexpressible. (The supported cases are listed under Features; see `CODE-NESTED.md` for the full mechanics.)
 - **Conditionals in verbatim blocks**: Any conditionals inside listing blocks, literal blocks, or other verbatim content
 - **Conditionals crossing block boundaries**: Conditionals that start inside one delimited block and end in another
 - **Conditionals in tables**: 
