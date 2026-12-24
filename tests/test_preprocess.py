@@ -1493,7 +1493,8 @@ class TestNestedConditionals(unittest.TestCase):
        merging is ever needed. Same-property nesting and nesting inside a
        non-block outer are rejected at the inner (see TestRejectionPaths)."""
     CONFIG = ('{"properties": {"product": ["satellite"], '
-              '"otherprops": ["disconnected", "azure", "aws"]}}')
+              '"otherprops": ["disconnected", "azure", "aws"], '
+              '"audience": ["admin"]}}')
 
     def test_block_outer_with_inner_item_composed(self):
         # the real-file shape: a BLOCKS outer covering several whole list
@@ -1546,6 +1547,43 @@ class TestNestedConditionals(unittest.TestCase):
                          "[role=\"product:satellite otherprops:disconnected\"]\n"
                          "Nested body.\n"
                          "\nAfter.\n")
+
+    def test_three_level_nesting_composes(self):
+        # depth 3: each level composes with everything enclosing it
+        # (enclosing pairs first), and the three walked-into endifs are
+        # all pre-registered - no spurious "endif encountered with no
+        # pair" (the scan walks into outer, middle and inner bodies)
+        rc, out, err = run_preprocess(
+            input_text=("Prev para\n\n"
+                        "ifdef::satellite[]\n"
+                        "outer para\n\n"
+                        "ifdef::disconnected[]\n"
+                        "middle para\n\n"
+                        "ifdef::admin[]\n"
+                        "inner para\n"
+                        "endif::[]\n\n"
+                        "middle tail\n"
+                        "endif::[]\n\n"
+                        "outer tail\n"
+                        "endif::[]\n\n"
+                        "after\n"),
+            config_json=self.CONFIG)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("no pair", err)
+        self.assertNotIn("BUG", err)
+        self.assertEqual(out,
+                         "Prev para\n\n"
+                         "[role=\"product:satellite\"]\n"
+                         "outer para\n\n"
+                         "[role=\"product:satellite otherprops:disconnected\"]\n"
+                         "middle para\n\n"
+                         "[role=\"product:satellite otherprops:disconnected audience:admin\"]\n"
+                         "inner para\n\n"
+                         "[role=\"product:satellite otherprops:disconnected\"]\n"
+                         "middle tail\n\n"
+                         "[role=\"product:satellite\"]\n"
+                         "outer tail\n\n"
+                         "after\n")
 
     def test_non_block_outer_inner_rejected(self):
         # a PARTIAL outer cannot compose with inner marks: the inner is
