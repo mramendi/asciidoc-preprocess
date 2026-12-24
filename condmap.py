@@ -610,27 +610,27 @@ class ConditionalsMap:
             last_line_top_state = self.parsed.previous_content_line(
                 last_line, skip_blank=False, skip_comment_blocks=False).state_stack.top()
 
-            # nested conditionals (branch PoC): nesting is now ALLOWED - the
-            # scan does not reject the outer, and the BLOCKS branch below
-            # does not jump past the body, so the walk continues into it and
-            # the inner gets its own classification iteration (with composed
-            # values, see the composition after _resolve_values). The scan
-            # loop carries no outer-state across iterations: each
-            # conditional's classification reads only its own region's line
-            # states, which were fixed by the parser before this scan ran.
-            # The outer's endif is then re-encountered by the scan and must
-            # be skipped silently (done via end_ids_unsupported in the
-            # BLOCKS branch).
-            # NOT YET ENFORCED on this branch (see the branch notes):
-            # - the outer must classify as BLOCKS (other types with nesting
-            #   still jump past the body, leaving an unclassified inner
-            #   inside a processed outer - dangerous);
-            # - the properties along the nesting chain must be disjoint
-            #   (same-property nesting reads as OR in a role, but nested
-            #   ifdef means AND);
-            # - an inner that ends up unsupported must cascade: leave the
-            #   outer unchanged too, or raw directives survive inside a
-            #   marked region.
+            # nested conditionals: nesting is ALLOWED. The scan does not
+            # reject the outer, and every classification branch walks into
+            # the body when nesting is present (BLOCKS unconditionally), so
+            # inner conditionals get their own classification iterations in
+            # the same forward walk. The scan loop carries no outer-state
+            # across iterations: each conditional's classification reads
+            # only its own region's line states, which the parser fixed
+            # before this scan ran. Re-encountered endifs are silenced via
+            # end_ids_nested (supported outers whose bodies were walked
+            # into) or end_ids_unsupported (rejected conditionals) - each
+            # set keeps its own purpose.
+            # The bounded rules are enforced at the INNER's classification
+            # (see the composition block after _resolve_values): every
+            # enclosing conditional must be BLOCKS, and the properties
+            # along the chain must be disjoint. A rejected inner is left
+            # unchanged while its outer still processes - a deliberate
+            # verdict (the raw inner stays as a live directive inside the
+            # outer's marks; both gates apply; the author is warned by the
+            # inner's UNSUPPORTED entry) - see CODE-NESTED.md, accepted
+            # states. _detect_nested itself only decides whether to walk
+            # into the body; it neither logs nor judges.
             nested_end_ids = self._detect_nested(start_line, end_line)
 
             # find the last non-blank CONTENT line, skipping blank lines, line
