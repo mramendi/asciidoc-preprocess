@@ -310,7 +310,7 @@ This is a work in progress. Some use cases that could in principle be supported 
 
 The following patterns will generate errors and be left unchanged in the output:
 
-- **Nested conditionals, restricted cases**: Nesting is *supported* when the outer conditional is block-shaped (BLOCKS — including one covering several whole list items) and the inner references a **different property**: the inner's role is composed with the outer's (`role="product:a otherprops:b"` — several properties are AND in DITA filtering), and the outer simply does not mark the inner's region. Nesting is rejected, with the inner left unchanged, when the outer is not block-shaped, or when both conditionals use the same property (a role with two values of one property is OR, but nesting means AND)
+- **Nested conditionals, restricted cases**: Nesting is *supported* when the outer conditional is block-shaped (BLOCKS — including one covering several whole list items) and the inner references a **different property**: the inner's role is composed with the outer's (`role="product:a otherprops:b"` — several properties are AND in DITA filtering), and the outer simply does not mark the inner's region. Nesting is rejected, with the inner left unchanged, when the outer is not block-shaped, or when both conditionals use the same property (a role with two values of one property is OR, but nesting means AND). The full mechanics are documented in `CODE-NESTED.md`
 - **Conditionals in verbatim blocks**: Any conditionals inside listing blocks, literal blocks, or other verbatim content
 - **Conditionals crossing block boundaries**: Conditionals that start inside one delimited block and end in another
 - **Conditionals in tables**: 

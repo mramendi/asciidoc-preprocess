@@ -1,21 +1,23 @@
-# nested-support branch: what changed from main
+# How nested-conditional support works
 
-This document describes the changes on this branch for careful review.
-It is a review aid, not permanent documentation — remove it before
-merging (the README entry it adds is the permanent documentation).
+This document explains the design of nested-conditional support — kept
+as permanent reference material, so that if something breaks later the
+mechanism can be reviewed (with another agent or otherwise) without
+re-deriving it from the code. The README entry summarizes the rules
+for users; this file is the full mechanics.
 
-Two commits on top of `main`:
-
-- `23387ee` — proof of concept (superseded by the second commit in
-  behavior; kept for the history of the mechanism)
-- `b0a18e6` — the bounded implementation described here
+The support was developed on the (since-merged) `nested-support`
+branch, starting from a proof-of-concept commit and ending with the
+bounded implementation described here, followed by review-driven
+fixups (comment corrections, a set rename, a depth-3 test). The git
+history carries the details.
 
 Motivation: a real module (`testing/ref-system-requirements.adoc`,
 REFERENCE type, production config) legitimately nests
-`ifdef::satellite-server[]` around `ifdef::disconnected[]`. On main,
-nesting is blanket-unsupported. The conversion system supports roles
-with several properties (`role="product:a otherprops:b"`), so nesting
-with disjoint properties is expressible.
+`ifdef::satellite-server[]` around `ifdef::disconnected[]`. Before
+this support, nesting was blanket-unsupported. The conversion system
+handles roles with several properties (`role="product:a
+otherprops:b"`), so nesting with disjoint properties is expressible.
 
 ## The design rules
 
@@ -45,7 +47,7 @@ property with an enclosing conditional is rejected likewise.
 ## Why the scan needed no stack
 
 `_make_map` is a forward walk whose only movement decision is how far
-to skip after classifying a conditional. On this branch, every
+to skip after classifying a conditional. With nesting support, every
 classification branch walks into the body when nesting is present
 (`idx += 1` instead of jumping past the endif), so inner conditionals
 get their own classification iterations in the same walk. The outer's
@@ -81,9 +83,9 @@ containment, not walk state.
   SINGLE_LIST_ITEM, PART_START/GROUP_START) walks into the body when
   nesting is present (`end_ids_walked_into.add(end_line_id); idx += 1`);
   BLOCKS does so unconditionally (it does not consult the detector at
-  all). Without nesting, all branches jump past the endif exactly as
-  on main. Rejection paths (empty body, no content, BUG guards) are
-  unchanged — they still jump.
+  all). Without nesting, all branches jump past the endif as they did
+  before nesting support. Rejection paths (empty body, no content, BUG
+  guards) are unchanged — they still jump.
 
 ### preprocess_conditionals.py
 
@@ -129,16 +131,14 @@ containment, not walk state.
 2. **An inner inside an UNCLASSIFIED outer** (e.g. the outer's
    attribute is unknown, so the outer was rejected before the
    inner-side checks could see it) processes and gets marked while
-   the outer stays raw. This is pre-existing behavior on main
-   (probed: identical output), unchanged by this branch and out of
-   the instructed scope.
-3. **The R6-2 shape changed outcome**: an outer wrapping a verbatim
-   block that contains directive lines. On main the outer is rejected
-   whole (blanket nesting rejection); on this branch the outer
-   processes (BLOCKS) while the directive lines inside the verbatim
-   block are individually rejected as "conditional inside a verbatim
-   block" and stay live. The verbatim block itself is jumped over by
-   the outer's walk, so the outer marks around it.
+   the outer stays raw. This is pre-existing behavior (probed:
+   identical output predating the nested work), left out of scope.
+3. **An outer wrapping a verbatim block that contains directive
+   lines** processes (BLOCKS) while the directive lines inside the
+   verbatim block are individually rejected as "conditional inside a
+   verbatim block" and stay live. The verbatim block itself is jumped
+   over by the outer's walk, so the outer marks around it. (Under the
+   old blanket rejection this shape left the outer wholly unchanged.)
 
 ## Verification
 
@@ -147,13 +147,17 @@ containment, not walk state.
   the nested item carries
   `[.product:satellite-server .otherprops:disconnected]#{empty}#`,
   the outer-only item `[.product:satellite-server]#{empty}#`.
-- Full suite: 249 tests passing (246 on main + 3 new − 3 rewritten),
-  zero `:BUG:` hits in the end-to-end BUG-flag check.
 - Probed individually: same-property nesting (both block and
-  single-line inners), non-block outer, fully-covered outer, the
-  supported composition, and the real file.
+  single-line inners, and the same-property-different-values case
+  such as openstack/openshift), non-block outer, fully-covered outer,
+  three-level nesting (composition and endif silencing at depth), and
+  the supported composition on the real file.
+- The test suite carries all of the above as pinned cases
+  (`TestNestedConditionals`, the rewritten `TestRejectionPaths`
+  entries); run `python3 -m unittest discover -s tests` from the repo
+  root.
 
-## Where to look hardest when reviewing
+## Where to look hardest when something misbehaves
 
 - The inner-side checks' placement (after `_resolve_values`, before
   the classification gates): they use `top_state.get("end_line")`
