@@ -74,12 +74,12 @@ containment, not walk state.
   `end_ids_unsupported` and jump past the inner's own endif.
 - **Two endif sets** in `_make_map`: `end_ids_unsupported` keeps its
   original purpose only (silencing endifs whose ifdef was judged
-  unsupported); the new `end_ids_nested` silences the re-encountered
+  unsupported); the new `end_ids_walked_into` silences the re-encountered
   endifs of SUPPORTED conditionals whose bodies were walked into. The
   END branch checks both.
 - **Every classification branch** (BLOCKS, TABLE_ROWS, PARTIAL ×2,
   SINGLE_LIST_ITEM, PART_START/GROUP_START) walks into the body when
-  nesting is present (`end_ids_nested.add(end_line_id); idx += 1`);
+  nesting is present (`end_ids_walked_into.add(end_line_id); idx += 1`);
   BLOCKS does so unconditionally (it does not consult the detector at
   all). Without nesting, all branches jump past the endif exactly as
   on main. Rejection paths (empty body, no content, BUG guards) are

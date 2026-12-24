@@ -242,17 +242,15 @@ class ConditionalsMap:
         idx = 0
         end_ids_unsupported = set()
         # endifs of SUPPORTED conditionals whose bodies the scan walked
-        # into. NOTE: despite the name, the entries are the ENCLOSING
-        # (outer) conditionals' endifs, not the nested inners' - every
-        # walk-in path registers its own endif here in the same breath as
-        # the walk-in decision (inners are either jumped past, or walked
-        # into and registered, by their own iterations). The name refers
-        # to the FEATURE that creates the entries, not to whose endifs
-        # they are. Each registered endif is re-encountered later in the
-        # same walk and must be skipped silently. Kept separate from
-        # end_ids_unsupported, which serves its original purpose only -
-        # silencing endifs whose ifdef was judged unsupported.
-        end_ids_nested = set()
+        # into: with nested conditionals these are the ENCLOSING (outer)
+        # conditionals' endifs - every walk-in path registers its own
+        # endif here in the same breath as the walk-in decision (inners
+        # are either jumped past, or walked into and registered, by their
+        # own iterations). Each registered endif is re-encountered later
+        # in the same walk and must be skipped silently. Kept separate
+        # from end_ids_unsupported, which serves its original purpose
+        # only - silencing endifs whose ifdef was judged unsupported.
+        end_ids_walked_into = set()
         while idx < len(self.parsed.lines):
             start_line: Line = self.parsed.lines[idx]
 
@@ -360,7 +358,7 @@ class ConditionalsMap:
             # supported conditional whose body was walked into (nested case),
             # just skip it silently
             if top_state.subtype == StateSubtype.END:
-                if not start_line.id in end_ids_unsupported and not start_line.id in end_ids_nested:
+                if not start_line.id in end_ids_unsupported and not start_line.id in end_ids_walked_into:
                     logger.debug(f"  Unmatched END conditional")
                     self.cond_logger.log(Severity.UNSUPPORTED, start_line.id, None, "endif encountered with no pair")
                 else:
@@ -624,7 +622,7 @@ class ConditionalsMap:
             # across iterations: each conditional's classification reads
             # only its own region's line states, which the parser fixed
             # before this scan ran. Re-encountered endifs are silenced via
-            # end_ids_nested (supported outers whose bodies were walked
+            # end_ids_walked_into (supported outers whose bodies were walked
             # into) or end_ids_unsupported (rejected conditionals) - each
             # set keeps its own purpose.
             # The bounded rules are enforced at the INNER's classification
@@ -720,7 +718,7 @@ class ConditionalsMap:
                         # conditionals are reached and rejected there (the
                         # enclosing-type check in their own iterations);
                         # this conditional itself still processes
-                        end_ids_nested.add(end_line_id)
+                        end_ids_walked_into.add(end_line_id)
                         idx += 1
                     else:
                         idx = self.parsed.index(end_line)+1
@@ -775,7 +773,7 @@ class ConditionalsMap:
                         # nested-support: walk into the body so the inner
                         # conditionals are reached and rejected there; this
                         # conditional itself still processes
-                        end_ids_nested.add(end_line_id)
+                        end_ids_walked_into.add(end_line_id)
                         idx += 1
                     else:
                         idx = self.parsed.index(end_line)+1
@@ -832,7 +830,7 @@ class ConditionalsMap:
                         # nested-support: walk into the body so the inner
                         # conditionals are reached and rejected there; this
                         # conditional itself still processes
-                        end_ids_nested.add(end_line_id)
+                        end_ids_walked_into.add(end_line_id)
                         idx += 1
                     else:
                         idx = self.parsed.index(end_line)+1
@@ -898,7 +896,7 @@ class ConditionalsMap:
                     # nested-support: walk into the body so the inner
                     # conditionals are reached and rejected there; this
                     # conditional itself still processes
-                    end_ids_nested.add(end_line_id)
+                    end_ids_walked_into.add(end_line_id)
                     idx += 1
                 else:
                     idx = self.parsed.index(end_line)+1
@@ -1045,12 +1043,12 @@ class ConditionalsMap:
                     # conditionals get their own classification iterations
                     # (processed normally, with composed values). The
                     # outer's own endif is re-encountered later in the walk
-                    # and silenced via end_ids_nested (NOT
+                    # and silenced via end_ids_walked_into (NOT
                     # end_ids_unsupported, which keeps its original meaning).
                     # Walking the body line by line is behaviorally identical
                     # to jumping when there is no nesting - non-conditional
                     # lines are skipped by the cheap top-state check.
-                    end_ids_nested.add(end_line_id)
+                    end_ids_walked_into.add(end_line_id)
                     idx += 1
                     continue
 
@@ -1074,7 +1072,7 @@ class ConditionalsMap:
                             # nested-support: walk into the body so the inner
                             # conditionals are reached and rejected there;
                             # this conditional itself still processes
-                            end_ids_nested.add(end_line_id)
+                            end_ids_walked_into.add(end_line_id)
                             idx += 1
                         else:
                             idx = self.parsed.index(end_line)+1
